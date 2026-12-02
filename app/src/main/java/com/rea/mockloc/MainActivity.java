@@ -775,8 +775,8 @@ public class MainActivity extends Activity {
         etFavSearch = (EditText) body.findViewById(R.id.etFavSearch);
         btnFavTabPoints = (Button) body.findViewById(R.id.btnFavTabPoints);
         btnFavTabRoutes = (Button) body.findViewById(R.id.btnFavTabRoutes);
-        // 需求：去掉「路线收藏」页签（数据保留，仅 UI 移除；位置收藏占满整行）
-        btnFavTabRoutes.setVisibility(View.GONE);
+        // 1.9.8：恢复「路线收藏」页签，「收藏这条路线」的路线收藏回到收藏夹
+        btnFavTabRoutes.setVisibility(View.VISIBLE);
         tvFavHint = (TextView) body.findViewById(R.id.tvFavHint);
 
         favAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, favVisible) {
@@ -1522,8 +1522,9 @@ public class MainActivity extends Activity {
     private void updateFavEntry() {
         TextView tab = (TextView) findViewById(R.id.tvTabFav);
         if (tab != null) {
-            // 只统计位置收藏（路线收藏页签已隐藏，数据保留）
-            tab.setText(points.size() == 0 ? "收藏夹" : "收藏夹 " + points.size());
+            // 1.9.8：路线收藏回到收藏夹，入口角标统计位置+路线
+            int total = points.size() + routes.size();
+            tab.setText(total == 0 ? "收藏夹" : "收藏夹 " + total);
         }
     }
 
@@ -2046,19 +2047,33 @@ public class MainActivity extends Activity {
         return (int) (panelBox.getRootView().getHeight() * 0.72f);
     }
 
-    /** 面板顶部「——」手柄：上拖面板变高（最高约 72% 屏高），下拖收起（只剩底部栏目） */
+    /** 面板顶部「——」手柄：上拖面板变高（最高约 72% 屏高），下拖收起（只剩底部栏目）。
+     *  手柄 View 全宽 36dp 且 z 序最上，为不遮挡下方页签，只在灰条热区（中心 ±120dp）内拦截拖动，
+     *  热区外的触摸直接放行给下层按钮。 */
     private void setupDragHandle() {
         panelBox = findViewById(R.id.panelBox);
         defaultPanelH = panelBox.getLayoutParams().height;
         View handle = findViewById(R.id.dragHandle);
         final float[] lastY = new float[1];
+        final boolean[] inHot = new boolean[1];
         handle.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    float x = event.getX();
+                    float half = dp(45); // 热区＝灰条（56dp）略加宽，方便起手拖动
+                    float cx = v.getWidth() / 2f;
+                    inHot[0] = Math.abs(x - cx) <= half;
+                    if (!inHot[0]) {
+                        return false; // 放行给下层（页签按钮等）
+                    }
+                    lastY[0] = event.getRawY();
+                    return true;
+                }
+                if (!inHot[0]) {
+                    return false;
+                }
                 switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        lastY[0] = event.getRawY();
-                        return true;
                     case MotionEvent.ACTION_MOVE:
                         float dy = event.getRawY() - lastY[0];
                         lastY[0] = event.getRawY();

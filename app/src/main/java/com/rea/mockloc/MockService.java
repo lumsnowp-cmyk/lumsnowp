@@ -95,6 +95,8 @@ public class MockService extends Service {
     private WindowManager windowManager;
     private View overlayView;
     private TextView overlayText;
+    private TextView overlayMode;
+    private android.widget.ProgressBar overlayProgress;
     private WindowManager.LayoutParams overlayParams;
 
     public interface Listener {
@@ -492,15 +494,29 @@ public class MockService extends Service {
         }
 
         // 悬浮窗 / 状态栏 / 通知：路线模式按 1s / 3s 节流刷新，定点模式每次都刷
-        final String overlayMsg = routeMode
-                ? String.format(Locale.US, "%s %d%%\n%.6f, %.6f", routeModeName, routePercent(), latitude, longitude)
-                : String.format(Locale.US, "模拟中 %.6f, %.6f", latitude, longitude);
+        final String coordsMsg = String.format(Locale.US, "%.6f, %.6f", latitude, longitude);
+        final boolean isRoute = routeMode;
+        final int pct = routePercent();
+        final String modeMsg = isRoute
+                ? routeModeName + " " + pct + "%"
+                : "模拟中";
         if (overlayText != null) {
             overlayText.post(new Runnable() {
                 @Override
                 public void run() {
                     if (overlayText != null && running) {
-                        overlayText.setText(overlayMsg);
+                        overlayText.setText(coordsMsg);
+                        if (overlayMode != null) {
+                            overlayMode.setText(modeMsg);
+                        }
+                        if (overlayProgress != null) {
+                            if (isRoute) {
+                                overlayProgress.setVisibility(View.VISIBLE);
+                                overlayProgress.setProgress(pct);
+                            } else {
+                                overlayProgress.setVisibility(View.GONE);
+                            }
+                        }
                     }
                 }
             });
@@ -682,7 +698,22 @@ public class MockService extends Service {
         try {
             overlayView = LayoutInflater.from(this).inflate(R.layout.floating_panel, null);
             overlayText = (TextView) overlayView.findViewById(R.id.floatText);
-            overlayText.setText(String.format(Locale.US, "模拟中 %.6f, %.6f", latitude, longitude));
+            overlayMode = (TextView) overlayView.findViewById(R.id.floatMode);
+            overlayProgress = (android.widget.ProgressBar) overlayView.findViewById(R.id.floatProgress);
+            overlayText.setText(String.format(Locale.US, "%.6f, %.6f", latitude, longitude));
+            if (overlayMode != null) {
+                overlayMode.setText(routeMode
+                        ? routeModeName + " " + routePercent() + "%"
+                        : "模拟中");
+            }
+            if (overlayProgress != null) {
+                if (routeMode) {
+                    overlayProgress.setVisibility(View.VISIBLE);
+                    overlayProgress.setProgress(routePercent());
+                } else {
+                    overlayProgress.setVisibility(View.GONE);
+                }
+            }
 
             int type = Build.VERSION.SDK_INT >= 26
                     ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -788,6 +819,8 @@ public class MockService extends Service {
         }
         overlayView = null;
         overlayText = null;
+        overlayMode = null;
+        overlayProgress = null;
     }
 
     // ---------------------------------------------------------------- 通知

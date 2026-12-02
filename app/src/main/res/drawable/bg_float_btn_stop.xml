@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 1.9.8：悬浮窗「停止」按钮——半透明红色胶囊 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#B3DC2626" />
+    <corners android:radius="12dp" />
+</shape>
