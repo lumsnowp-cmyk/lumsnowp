@@ -336,3 +336,11 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build-apk.ps1 -WorkDir D:\REA\wo
 ## 8. 与第一轮逆向产物的关系
 
 逆向报告、jadx 源码、apktool 工程、两个"行为不变的重打包包"仍在 `..\模拟定位助手-逆向\`。本目录是**全新实现**，不依赖那些产物，也不需要原包。原包只用于确认"无加固壳、R8 混淆"以及提取注入参数与服务结构。
+
+## 1.8 v1.9.5 地图风格主界面 + 内置离线包（2026-12-02）
+
+- 主界面重做为设计稿的地图风格：整屏地图底图（WebView+Leaflet，复用 map.html 与 TileCache）+ 左上角「定位模拟器」白色悬浮标签 + 右侧放大/缩小/图层按钮 + 左下角比例尺（按缩放级别与纬度实时换算）+ 底部三栏（定位和模拟参数 / 模拟路线 / 收藏夹，点击切换、再点收起为纯地图）。
+- 点地图或拖动蓝色箭头图标即可选注入位置（JS onPick → 输入框，坐标系自动对齐当前图层）；运行中地图上显示带方向箭头的蓝色当前位置图标（heartBeat 每秒刷新），停止后隐藏。
+- 收藏中心从弹窗改为底部面板（复用 dialog_favorites 布局），底部栏「收藏夹」实时显示总数；主题换为 MainTheme（NoActionBar），状态条与比例尺悬浮在地图上。
+- 荆州区域离线瓦片打包进 APK assets/tiles（市域 z10-11 + 城区 z12-15，共 1138 张 / 5.6 MB，由 D:\REA\work\build-tiles.ps1 生成，index.txt 做成员索引）；TileCache 三级查找：文件缓存 → APK 内置包 → 联网（含备援源），isCached 同步识别内置包（离线包对话框会把内置范围显示为已保存）。
+- 版本 versionCode=22 / versionName=1.9.5；APK 从 175 KB 增至 6.35 MB（增量即瓦片包）。
