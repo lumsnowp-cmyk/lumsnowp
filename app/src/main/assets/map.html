@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>地图选址</title>
+<link rel="stylesheet" href="leaflet.css">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #e9ecef; overflow: hidden; }
+  #map { width: 100%; height: 100%; }
+  .pick-icon { background: none; border: none; }
+  .pin {
+    width: 24px; height: 24px; box-sizing: border-box;
+    border-radius: 50% 50% 50% 0; background: #e53935; border: 2px solid #fff;
+    box-shadow: 0 2px 6px rgba(0,0,0,.45); transform: rotate(-45deg); position: relative;
+  }
+  .pin:after { content: ''; position: absolute; left: 7px; top: 7px; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+  /* 主屏模式：模拟点 = 纯圆形蓝点（无箭头） */
+  .home-icon { background: none; border: none; }
+  .home-wrap { position: relative; width: 20px; height: 20px; }
+  .home-wrap .home-dot {
+    position: absolute; left: 1px; top: 1px;
+    width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%;
+    background: #2F7BE8; border: 3px solid #fff;
+    box-shadow: 0 1px 6px rgba(0,0,0,.4);
+  }
+  .num-icon { background: none; border: none; }
+  .num {
+    width: 28px; height: 28px; box-sizing: border-box; border-radius: 50%;
+    background: #1565C0; color: #fff; border: 2px solid #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,.5);
+    font: bold 14px/24px sans-serif; text-align: center;
+  }
+  .num.end { background: #2E7D32; }
+  /* 实际位置：蓝点 + 精度圈 */
+  .me-icon { background: none; border: none; }
+  .me {
+    width: 20px; height: 20px; box-sizing: border-box; border-radius: 50%;
+    background: #1976D2; border: 3px solid #fff;
+    box-shadow: 0 0 0 2px rgba(25,118,210,.3), 0 1px 4px rgba(0,0,0,.4);
+  }
+  .leaflet-control-attribution { font-size: 10px; background: rgba(255,255,255,.75); }
+  .leaflet-bottom.leaflet-right { bottom: 4px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<script src="leaflet.js"></script>
+<script>
+  // 图层表 LAYERS 与中国边界 POLYS 都由 Java 在 init() 时下发（单一真源：MapActivity.layerSpecJson / Geo.polygonsJson）
+  // 每层：{auto, crs, max, url, sub, attr, fallback, labels:{url,sub,max}}；auto 层带 cn / abroad 两套子源
+  var LAYERS = [], POLYS = [], HKMT = [];
+  var layerIndex = 0, curSub = null, region = '';
+
+  var map = null, marker = null, baseLayer = null, labelLayer = null;
+  var mode = 'pick';            // 'pick' 单点选址 | 'route' 路线途经点 | 'preview' 路线预览
+  var pts = [], line = null, routeMarkers = [];
+  var previewLine = null, previewMarkers = [], currentDot = null;
+
+  /** 射线法：lat/lng 是否落在任一边界多边形内（多边形元素 [lng,lat]） */
+  function inPolys(list, lat, lng) {
+    for (var k = 0; k < list.length; k++) {
+      var p = list[k], inside = false;
+      for (var i = 0, j = p.length - 1; i < p.length; j = i++) {
+        var xi = p[i][0], yi = p[i][1], xj = p[j][0], yj = p[j][1];
+        if (((yi > lat) !== (yj > lat)) && (lng < (xj - xi) * (lat - yi) / (yj - yi) + xi)) inside = !inside;
+      }
+      if (inside) return true;
+    }
+    return false;
+  }
+  function inChina(lat, lng) { return inPolys(POLYS, lat, lng); }
+  /** 港澳台：高德卫星的路名层在这里是不透明街道图，智能卫星层改用 Esri 影像 */
+  function inHkmt(lat, lng) { return inPolys(HKMT, lat, lng); }
+
+  function init(lat, lng, m, layer, specJson, polyJson) {
+    mode = m || 'pick';
+    try { LAYERS = JSON.parse(specJson); } catch (e) { LAYERS = []; }
+    try {
+      var pj = JSON.parse(polyJson);
+      POLYS = [pj.mainland, pj.hainan, pj.taiwan];
+      HKMT = [pj.taiwan, pj.hk, pj.mo];
+    } catch (e2) { POLYS = []; HKMT = []; }
+    map = L.map('map', { zoomControl: true, attributionControl: true, zoomSnap: 0.5 });
+    map.setView([lat, lng], 16);
+    setLayer(typeof layer === 'number' ? layer : 0);
+    map.on('click', function (e) {
+      if (mode === 'route') addRoutePoint(e.latlng);
+      else if (mode === 'pick' || mode === 'home') setMarker(e.latlng);
+    });
+    // 智能图层：地图中心跨过国境时自动换源（并通知 Java 换算坐标系）
+    map.on('moveend', function () { if (LAYERS[layerIndex] && LAYERS[layerIndex].auto) applyRegion(false); });
+    // 缩放变化：通知 Java 更新左下角比例尺
+    map.on('zoomend', function () {
+      if (window.Android && Android.onZoom && map)
+        Android.onZoom(map.getZoom().toFixed(1), map.getCenter().lat.toFixed(6));
+    });
+    if (mode === 'route') { notifyRoute(); } else if (mode === 'pick' || mode === 'home') { setMarker(L.latLng(lat, lng)); }
+    if (window.Android && Android.onZoom && map)
+      Android.onZoom(map.getZoom().toFixed(1), map.getCenter().lat.toFixed(6));
+  }
+
+  // ---------------------------------------------------------------- 单点选址
+  function setMarker(latlng) {
+    var la = latlng.lat, ln = latlng.lng;
+    var isHome = (mode === 'home');
+    if (!marker) {
+      marker = L.marker([la, ln], {
+        icon: L.divIcon({
+          className: isHome ? 'home-icon' : 'pick-icon',
+          html: isHome ? '<div class="home-wrap"><div class="home-dot"></div></div>'
+                       : '<div class="pin"></div>',
+          iconSize: isHome ? [20, 20] : [24, 24],
+          iconAnchor: isHome ? [10, 10] : [12, 24]
+        }),
+        draggable: true
+      });
+      marker.on('dragend', function () { setMarker(marker.getLatLng()); });
+      marker.addTo(map);
+    } else {
+      marker.setLatLng([la, ln]);
+    }
+    if (window.Android && Android.onPick) Android.onPick(la.toFixed(6), ln.toFixed(6));
+  }
+
+  function centerOnMarker() { if (map && marker) map.panTo(marker.getLatLng()); }
+
+  // ---------------------------------------------------------------- 实际位置（蓝点，不影响图钉）
+  var realDot = null, realRing = null;
+  /** Java 换算好当前图层 CRS 后调用：lat/lng 为显示坐标，acc 为精度（米），pan=true 时居中 */
+  function locateMe(lat, lng, acc, pan) {
+    if (!map) return;
+    var r = acc > 0 ? acc : 20;
+    if (realRing) { realRing.setLatLng([lat, lng]); realRing.setRadius(r); }
+    else realRing = L.circle([lat, lng], { radius: r, color: '#1976D2', weight: 1, fillColor: '#1976D2', fillOpacity: 0.12 }).addTo(map);
+    if (realDot) realDot.setLatLng([lat, lng]);
+    else realDot = L.marker([lat, lng], {
+      icon: L.divIcon({ className: 'me-icon', html: '<div class="me"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }),
+      zIndexOffset: 500, interactive: false
+    }).addTo(map);
+    if (pan) map.setView([lat, lng], Math.max(map.getZoom(), 16));
+  }
+
+  // ---------------------------------------------------------------- 路线途经点
+  function addRoutePoint(latlng) {
+    pts.push({ lat: latlng.lat, lng: latlng.lng });
+    redrawRoute();
+    if (pts.length === 1) map.setView(latlng, Math.max(map.getZoom(), 16));
+    notifyRoute();
+  }
+
+  function undoRoutePoint() {
+    if (!pts.length) return;
+    pts.pop();
+    redrawRoute();
+    notifyRoute();
+  }
+
+  function clearRoute() {
+    pts = [];
+    redrawRoute();
+    notifyRoute();
+  }
+
+  function redrawRoute() {
+    for (var i = 0; i < routeMarkers.length; i++) map.removeLayer(routeMarkers[i]);
+    routeMarkers = [];
+    if (line) { map.removeLayer(line); line = null; }
+    if (pts.length) {
+      line = L.polyline(pts.map(function (p) { return [p.lat, p.lng]; }), { color: '#1565C0', weight: 5, opacity: 0.85 }).addTo(map);
+      for (var j = 0; j < pts.length; j++) {
+        var last = (j === pts.length - 1 && pts.length > 1);
+        var mk = L.marker([pts[j].lat, pts[j].lng], {
+          icon: L.divIcon({ className: 'num-icon', html: '<div class="num' + (last ? ' end' : '') + '">' + (j + 1) + '</div>', iconSize: [28, 28], iconAnchor: [14, 14] }),
+          draggable: true
+        });
+        (function (idx) {
+          mk.on('dragend', function () {
+            var ll = mk.getLatLng(); pts[idx] = { lat: ll.lat, lng: ll.lng }; redrawRoute(); notifyRoute();
+          });
+        })(j);
+        mk.addTo(map);
+        routeMarkers.push(mk);
+      }
+    }
+  }
+
+  function notifyRoute() {
+    // 回传 [[lat,lng],[lat,lng],...]，与 MapActivity.Bridge.onRoute 的解析格式一致
+    var arr = pts.map(function (p) { return [p.lat, p.lng]; });
+    if (window.Android && Android.onRoute) Android.onRoute(JSON.stringify(arr));
+  }
+
+  // ---------------------------------------------------------------- 路线预览（GCJ-02）
+  /** arr = [[lat,lng],...]：画出路网折线 + 起/终标记，并缩放到整条路线 */
+  function setPreviewPath(arr) {
+    if (!map || !arr || arr.length < 2) return;
+    if (previewLine) { map.removeLayer(previewLine); }
+    for (var i = 0; i < previewMarkers.length; i++) map.removeLayer(previewMarkers[i]);
+    previewMarkers = [];
+    previewLine = L.polyline(arr, { color: '#2E7D32', weight: 5, opacity: 0.9 }).addTo(map);
+    previewMarkers.push(L.marker(arr[0], { icon: L.divIcon({ className: 'num-icon', html: '<div class="num">起</div>', iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(map));
+    previewMarkers.push(L.marker(arr[arr.length - 1], { icon: L.divIcon({ className: 'num-icon', html: '<div class="num end">终</div>', iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(map));
+    map.fitBounds(previewLine.getBounds(), { padding: [40, 40], maxZoom: 17 });
+  }
+
+  /** 服务每 0.5 s 推一次当前注入位置（GCJ-02） */
+  function setCurrent(lat, lng) {
+    if (!map) return;
+    if (!currentDot) {
+      currentDot = L.marker([lat, lng], {
+        icon: L.divIcon({
+          className: 'home-icon',
+          html: '<div class="home-wrap"><div class="home-dot"></div></div>',
+          iconSize: [20, 20], iconAnchor: [10, 10]
+        }),
+        zIndexOffset: 500, interactive: false
+      }).addTo(map);
+    } else {
+      currentDot.setLatLng([lat, lng]);
+    }
+  }
+
+  /** 停止模拟时隐藏运行中蓝点 */
+  function hideCurrent() {
+    if (currentDot) { map.removeLayer(currentDot); currentDot = null; }
+  }
+
+  function centerOnCurrent() { if (map && currentDot) map.panTo(currentDot.getLatLng()); }
+
+  // ---------------------------------------------------------------- 缩放（主屏右侧 +/− 按钮）
+  function mapZoomIn() { if (map) map.zoomIn(1); }
+  function mapZoomOut() { if (map) map.zoomOut(1); }
+
+  // ---------------------------------------------------------------- 图层
+  /** 当前图层在该位置应使用的子源（固定层不分区域；智能层按 大陆 / 港澳台 / 海外 三选一，无 hkmt 子源时港澳台按国内） */
+  function subFor(L, center) {
+    if (!L) return null;
+    if (!L.auto) return L;
+    if (L.hkmt && inHkmt(center.lat, center.lng)) return L.hkmt;
+    return inChina(center.lat, center.lng) ? L.cn : L.abroad;
+  }
+  function regionOf(L, center) {
+    if (!L.auto) return L.crs === 'gcj' ? 'cn' : 'abroad';
+    if (L.hkmt && inHkmt(center.lat, center.lng)) return 'hkmt';
+    return inChina(center.lat, center.lng) ? 'cn' : 'abroad';
+  }
+
+  function swapTiles(sub) {
+    if (labelLayer) { map.removeLayer(labelLayer); labelLayer = null; }
+    if (baseLayer) map.removeLayer(baseLayer);
+    baseLayer = L.tileLayer(sub.url, {
+      subdomains: sub.sub || 'abc', maxZoom: sub.max, maxNativeZoom: sub.max, attribution: sub.attr || ''
+    }).addTo(map);
+    if (sub.labels && sub.labels.url) {
+      labelLayer = L.tileLayer(sub.labels.url, {
+        subdomains: sub.labels.sub || 'abc', maxZoom: sub.max, maxNativeZoom: sub.labels.max || sub.max
+      }).addTo(map);
+    }
+    if (map.getMaxZoom() !== sub.max) map.setMaxZoom(sub.max);
+  }
+
+  /** 切换底图；i 为 LAYERS 下标（与 Java 侧一致）。智能层随后按地图中心决定子源与坐标系 */
+  function setLayer(i) {
+    if (!map || !LAYERS.length) return;
+    layerIndex = Math.max(0, Math.min(i, LAYERS.length - 1));
+    applyRegion(true);
+  }
+
+  /** 智能层：按中心点是否在国内选源；坐标系变化时通知 Java 重新换算已选的点 */
+  function applyRegion(force) {
+    var L = LAYERS[layerIndex];
+    if (!L) return;
+    var center = map.getCenter();
+    var sub = subFor(L, center);
+    if (!sub) return;
+    var r = regionOf(L, center);
+    if (!force && curSub && curSub.url === sub.url && region === r) return;
+    region = r;
+    swapTiles(sub);
+    curSub = sub;
+    if (window.Android && Android.onRegion) Android.onRegion(r, sub.crs);
+    // 图钉 / 途经点 / 预览折线 由 Java 按 CRS 换算后重新下发
+    if (window.Android && Android.onLayer) Android.onLayer(String(layerIndex));
+  }
+
+  function getLayer() { return layerIndex; }
+
+  /** 离线包用：把当前视野范围与中心回传 Java */
+  function reportBounds() {
+    if (!map || !window.Android || !Android.onBounds) return;
+    var b = map.getBounds(), c = map.getCenter();
+    // 与 onPick 一致：Java 桥的形参是 String，这里先转成定长字符串
+    Android.onBounds(b.getWest().toFixed(6), b.getSouth().toFixed(6), b.getEast().toFixed(6), b.getNorth().toFixed(6),
+        c.lat.toFixed(6), c.lng.toFixed(6));
+  }
+
+  /** Java 换算好 CRS 后整体重设途经点，arr = [[lat,lng],...] */
+  function setRoutePoints(arr) {
+    pts = (arr || []).map(function (p) { return { lat: p[0], lng: p[1] }; });
+    redrawRoute();
+    notifyRoute();
+  }
+
+  /** Java 换算好 CRS 后移动单点图钉（会触发 onPick 回传，无害） */
+  function setMarkerAt(lat, lng) { if (mode === 'pick') setMarker(L.latLng(lat, lng)); }
+</script>
+</body>
+</html>

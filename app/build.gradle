@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.rea.mockloc'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.rea.mockloc"
+        minSdk 21
+        targetSdk 33
+        versionCode 23
+        versionName "1.9.6"
+    }
+
+    signingConfigs {
+        release {
+            // 自签证书，仅本地测试用；口令在下方，勿用于正式发布
+            storeFile file('keystore/rea-mockloc.jks')
+            storePassword '123456'
+            keyAlias 'mockloc'
+            keyPassword '123456'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    // 纯原生实现，无第三方依赖
+}
+

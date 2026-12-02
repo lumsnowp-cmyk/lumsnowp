@@ -344,3 +344,11 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build-apk.ps1 -WorkDir D:\REA\wo
 - 收藏中心从弹窗改为底部面板（复用 dialog_favorites 布局），底部栏「收藏夹」实时显示总数；主题换为 MainTheme（NoActionBar），状态条与比例尺悬浮在地图上。
 - 荆州区域离线瓦片打包进 APK assets/tiles（市域 z10-11 + 城区 z12-15，共 1138 张 / 5.6 MB，由 D:\REA\work\build-tiles.ps1 生成，index.txt 做成员索引）；TileCache 三级查找：文件缓存 → APK 内置包 → 联网（含备援源），isCached 同步识别内置包（离线包对话框会把内置范围显示为已保存）。
 - 版本 versionCode=22 / versionName=1.9.5；APK 从 175 KB 增至 6.35 MB（增量即瓦片包）。
+## 1.9 v1.9.6 界面迭代：拖动手柄 / 一键离线包 / 图标拆分（2026-12-03）
+
+- 底部面板上边缘新增可拖动「——」手柄：上拖面板变高（最高约 72% 屏高），下拖过矮松手即收起只剩底部三栏；面板高度动态化（panelBox + OnTouchListener）。「定位模拟器」标签去掉内置蓝点。
+- 参数面板「① 位置」下新增「离线地图包」卡片：显示本机缓存张数/MB，点「一键下载当前视野离线包（10–15 级）」直接按当前视野下载缺失瓦片（复刻 MapActivity tileRange/countMissing/startPack，JS reportBounds → Bridge.onBounds），已完整/视野过大均有提示，不弹菜单。
+- 收藏夹：去掉「路线收藏」页签（数据保留），搜索框提示改「经纬度填写搜索」，底部「收藏夹 N」只统计位置收藏。
+- 右侧控件：缩放按钮组下新增独立蓝色圆形定位按钮（点击回中注入点 centerOnMarker）；图层按钮换 Material layers 矢量图标；地图定位标记改纯圆形无箭头（map.html home-dot）。
+- 版本 versionCode=23 / versionName=1.9.6；真机 OPPO PHM110 全项通过（手柄拖动、一键下载补 14 张缺失瓦片后提示完整、收藏文案、回中），无崩溃。APK 6,358,512 字节，SHA-256 286E1B83…1A。
+

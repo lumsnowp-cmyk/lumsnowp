@@ -1,0 +1,617 @@
+定位模拟器 v1.7.0 验证记录
+APK：dist\定位模拟器-1.7.0.apk（137,321 B，SHA-256 12d2e1de11d65935e6b3f6d244ae3a9299efb313f3abea61a0e742212b3d617b）
+（第十五节为本版新增；第一至十四节为历史版本记录）
+设备：OPPO PHM110（Android 15 / SDK 35，1080x2412），adb serial 995a270f
+APK：dist\定位模拟器-1.6.0.apk（128,459 B，SHA-256 1BB7DD724D34777B5C9B57561A14D0D31F53B1905B24F1E608E703B6686184A2）
+（第一至七节在 v1.1.4 上完成，第八/九节在 v1.2.1 上完成，第十节在 v1.3.0 上完成，第十一节在 v1.3.1 上完成，第十二节在 v1.4.0 上完成，第十三节在 v1.5.0 上完成，第十四节在 v1.6.0 上完成；定点注入链路在 1.3.x 仅改了 Provider 的 supportsBearing/supportsSpeed 声明，1.5.0/1.6.0 未改注入链路）
+
+一、安装
+$ adb install -r 定位模拟器-1.1.4.apk
+Success
+$ adb shell pm list packages | findstr mockloc
+package:com.rea.mockloc
+（ColorOS 首次安装会弹"检测结果：涉及敏感权限"，需点"继续安装"）
+
+二、权限
+- 位置信息：系统弹窗"允许'定位模拟器'使用位置信息?"→"使用时允许"，已授权
+- 通知：系统弹窗→"允许"，已授权
+- 模拟位置：开发者选项 → 选择模拟位置信息应用 → 选中"定位模拟器"
+  $ adb shell appops get com.rea.mockloc android:mock_location
+  MOCK_LOCATION: allow
+- 悬浮窗：设置 → 应用 → 特殊权限 → 悬浮窗 → 定位模拟器 → 允许
+  界面按钮显示"悬浮窗已授权"
+
+三、注入验证（北京，输入 GCJ-02 39.9087,116.3975）
+$ adb logcat -s MockService:D
+D MockService: first shot 39.9072988,116.3912589
+
+$ adb shell dumpsys location | findstr /i "provider mock identity"
+    gps provider [mock]:
+      identity=10410/com.rea.mockloc
+      last mock location=Location[gps 39.91****,116.40**** hAcc=1.0 alt=30.0 vel=0.0 bear=0.0 mock
+        {Bundle[{LM-YXD=1, satellites=7, locationType=7}]}]
+    network provider [mock]:
+      identity=10410/com.rea.mockloc
+
+界面状态：运行中 · 注入 39.907299, 116.391259
+悬浮窗：模拟中 39.907299, 116.391259
+
+四、参数热更新（运行中改广州 23.1291,113.2644，再点开始）
+界面状态：运行中 · 注入 23.131778, 113.259073
+悬浮窗同步更新为 23.131778, 113.259073
+
+五、停止与清理
+点悬浮窗「停止」后：
+$ adb shell dumpsys location | findstr "provider [mock]"   → 0 条
+前台通知消失；再次点「开始模拟」可重新注册 Provider 并注入（已验证停止→启动→再停止循环）
+
+六、坐标算法单元测试（JDK 直接跑 Coord.java）
+PASS GCJ02->WGS84 Beijing       got=39.9072988,116.3912589 exp=39.9072988,116.3912589 maxdiff=5.31e-03 m
+PASS GCJ02->WGS84 Shanghai      got=31.2323292,121.4691623 exp=31.2323292,121.4691623 maxdiff=4.35e-03 m
+PASS GCJ02->WGS84 Guangzhou     got=23.1317780,113.2590732 exp=23.1317780,113.2590732 maxdiff=4.54e-03 m
+PASS WGS84->GCJ02->WGS84        got=39.9072988,116.3912589 maxdiff=0.00e+00 m
+PASS GCJ02->BD09->GCJ02         got=39.9087004,116.3975002 maxdiff=4.62e-02 m
+truncate(39.908712345, 6) = 39.908712
+ALL PASS
+
+七、构建链验证
+pwsh -File build-apk.ps1 → 构建完成：dist\定位模拟器-1.1.4.apk
+aapt2 dump badging：package name='com.rea.mockloc' versionCode='6' versionName='1.1.4' minSdk 21 targetSdk 33
+apksigner verify：v1+v2 签名通过，证书 CN=FakeLocationRebuild
+
+八、地图选址（v1.2.1 新增）
+1) 主界面点「地图选址」→ 进入 MapActivity，高德标准瓦片正常加载（广州人民公园周边，带路名/地铁/POI），
+   图钉落在上次输入的坐标上；底部显示 23.129100, 113.264400。
+2) 点「卫星图」→ 影像 + 路名标注正常叠加；按钮切换为「标准图」。
+3) 点击地图 (300,1700) → 底部坐标变为 23.126355, 113.262691（JS Bridge onPick 回传）。
+4) 点「确定选址」→ 返回主界面，纬/经度输入框 = 23.126355 / 113.262691，输入坐标系自动切为 GCJ-02，
+   状态区：已从地图选取：23.126355, 113.262691（GCJ-02）
+   点「开始模拟」→ 运行中 · 注入 23.129035, 113.257365
+   logcat：D MockService: first shot 23.1290346,113.2573652
+   dumpsys location：last mock location=Location[gps 23.13****,113.26**** ... mock {Bundle[{LM-YXD=1, satellites=7, locationType=7}]}]
+5) 运行中热更新：再次进地图 → 悬浮窗窗口数 1 → 0（自动隐藏，服务/Provider 仍在：providers=2），
+   点地图 (250,1500) 得 23.124933, 113.260610 → 「确定选址」可直接点中（之前 1.2.0 被悬浮窗盖住吃掉了点击），
+   回主界面立即显示：运行中 · 注入 23.127614, 113.255285，悬浮窗窗口恢复为 1，dumpsys last mock location 同步变化。
+6) 回主界面点「停止」→ providers=0、ServiceRecord=0；全程 logcat 无 FATAL/AndroidRuntime 崩溃。
+截图：docs\地图选址-标准图-1.2.1.png、docs\地图选址-卫星图-1.2.1.png
+
+九、构建
+pwsh -File build-apk.ps1 → 构建完成：dist\定位模拟器-1.2.1.apk（86,972 B）
+aapt2 link 自动追加 -A assets；APK 内含 assets/map.html(2.9 KB)、leaflet.js(147 KB)、leaflet.css(10.9 KB)
+
+十、路线模拟（v1.3.0 新增，2026-11-26 真机 OPPO PHM110 / Android 15）
+构建：dist\定位模拟器-1.3.0.apk（95,164 B，SHA-256 D5937E4EBAE0654DD4C66E096DF836D047839B233A730DF122663CBC4DA1EB05）
+      aapt2 dump badging：versionCode='9' versionName='1.3.0'；adb install -r → Success
+1) 选点：主界面绿色区块「① 在地图上依次点途经点」→ MapActivity 路线模式：标题「路线：在地图上依次点击途经点」，
+   底部 撤销 / 清空 / 确定路线。依次点 (300,700)(760,1000)(450,1800) → 编号标记 1/2/3（终点绿色）+ 蓝色折线，
+   标题「（已选 3）」，底部「3 点 · 891 m」（JS Bridge onRoute 回传 [[lat,lng],...]）。
+   ※ 首版踩坑：JS 原来回传 [{lat,lng}] 对象数组，Java 侧按 [[lat,lng]] 解析抛异常 → 列表被清空，底部一直显示「尚未选点」；
+     改为 pts.map(p=>[p.lat,p.lng]) 后正常。
+2) 「确定路线」→ 主界面：路线：已选 3 个点 · 直线约 0.9 km；状态：已选取路线：3 个途经点（GCJ-02）。
+   模式=汽车、速度=40、循环、沿道路未勾 → 点「② 开始路线模拟」：
+   logcat：D MockService: first shot 23.1328788,113.2556506
+   dumpsys location：last mock location=Location[gps 23.13****,113.26**** hAcc=1.0 alt=30.0 vel=11.111111 bear=37.556572 mock {...}]
+   6 秒后：bear=201.09499（已从 1→2 段拐到 2→3 段），vel 保持 11.111111 m/s（= 40 km/h）
+   状态栏：汽车 循环 · 40 km/h · 9% · 剩余 809 m · 23.133456, 113.256132；悬浮窗：汽车 10% / 23.133519, 113.256186
+3) 运行中勾「沿道路」再点开始（热切换）：OSRM 在手机网络下约 1 s 返回 driving 路线，
+   状态栏：汽车·沿道路 循环 · 40 km/h · 2% · 剩余 3.1 km（同 3 点，沿路网 3.1 km vs 直线 0.9 km）。
+4) 模式切「步行」→ 速度框自动变 5；结束方式切「单次」；取消「沿道路」；速度临时改 500 km/h 跑完 890 m 直线：
+   4 s：步行 单次 · 500 km/h · 81% · 剩余 173 m
+   10 s：路线已完成：步行 890 m；ServiceRecord 消失、gps provider: ProviderRequest[OFF]、last location=null
+   ※ 修复：此前单次/通知栏停止后 MainActivity 仍持有绑定，ServiceRecord 残留；poller 改为只要 isRunning()==false 就 releaseBinder()。
+5) 运行中点主界面「停止」：ServiceRecord=0、状态「已停止」、测试 Provider 全部移除。
+6) 全程 logcat 无 FATAL/AndroidRuntime 崩溃。
+截图：docs\路线选点-1.3.0.png（3 个编号途经点 + 折线）、docs\路线运行-1.3.0.png（状态栏进度 + 悬浮窗百分比）
+
+十一、默认沿道路 + 路线预览 + 收藏改备注（v1.3.1，2026-11-27 真机）
+构建：dist\定位模拟器-1.3.1.apk（99,260 B）；adb install -r → Success
+1) 默认值：主界面 dump 中「沿道路」节点 checked=true。
+2) 路线流程：选 3 个途经点 → 确定路线 → 点「② 开始路线模拟」→ 约 1 s 后自动进入地图预览页：
+   标题「汽车·沿道路」，右上「卫星图」「回到当前位置」；绿色折线沿东风西路 / 解放北路一带真实街道绕行
+   （遵守单行，不是两点直线），「起」「终」标记；底部「当前位置 23.133396, 113.259141」；
+   蓝色圆点从「起」出发沿绿线移动（5 s 后截图位置已前进）。
+   logcat：D MockService: first shot 23.1349118,113.2535489 / D MapActivity: preview bindService=true / preview service connected
+3) 返回主界面：状态栏「汽车·沿道路 循环 · 40 km/h · 47% · 剩余 889 m · 23.138544, 113.255665」，
+   区块内新增「查看路线：汽车·沿道路」按钮。
+4) 踩坑与修复：
+   a. 首版预览页一直显示「等待位置…」且服务根本没启动（无 ServiceRecord、无 first shot）：
+      原因是 1.3.0 把主界面轮询改成"只要 isRunning()==false 就 releaseBinder()"，而 OSRM 规划约 1 s，
+      这期间服务尚未 running，轮询把 Binder 解绑，规划完成后 applyRoute 发现 binder==null 直接返回。
+      修复：加 routePlanning 标志，规划中 / 刚点开始（pendingStart）时轮询不解绑。
+   b. 预览页用 bindService(flags=0) 在服务已运行时 onServiceConnected 没有回调，改 BIND_AUTO_CREATE 后正常。
+5) 收藏改备注：列表长按「点 1 · 23.128385,113.260589」→ 弹窗「修改备注 / 删除此收藏 / 取消」→
+   点「修改备注」→ 输入框预填原名 → 清空输入 Office-1 → 保存 → 列表显示「Office-1」；
+   am force-stop 后重新打开，列表仍为「Office-1」（SharedPreferences 持久化）。
+6) 全程 logcat 无 FATAL/AndroidRuntime 崩溃；force-stop 后 ServiceRecord=0。
+截图：docs\路线预览-1.3.1.png（绿线路网 + 蓝点实时位置）、docs\收藏备注-1.3.1.png（长按弹窗）
+
+十二、全球地图图层（v1.4.0，2026-11-27 真机）
+构建：dist\定位模拟器-1.4.0.apk（103,356 B）；adb install -r → Success（覆盖安装，数据保留）
+0) PC 端瓦片可达性探测（Invoke-WebRequest，UA MockLoc/1.4，15 s 超时）：
+   server.arcgisonline.com World_Imagery 4.5 s / World_Street_Map 1.1 s / Light_Gray_Base 0.72 s /
+   Reference/World_Boundaries_and_Places 0.66 s / World_Topo_Map 1.7 s 均 HTTP 200；
+   tile.openstreetmap.de 0.89 s HTTP 200；高德 0.1 s；
+   tile.openstreetmap.org、*.basemaps.cartocdn.com、a.tile.openstreetmap.fr 超时。
+   → 采用：高德标准/卫星 + Esri 街道/卫星/浅灰 + OSM（openstreetmap.de 镜像），全部免 Key。
+1) 图层菜单：地图页右上「图层：高德」→ 弹出 6 项（高德标准 / 高德卫星+路名 / Esri 街道 / Esri 卫星+地名 /
+   Esri 浅灰 / OSM 标准），每项标注国内/全球与坐标系。
+2) 荆州本地（手机网络）：
+   Esri 卫星 → 影像正常，沙市机场一带清晰，叠中文名；
+   Esri 街道 → 只到主干道，16 级显示 Esri 占位瓦片 "Map data not yet available"（国内详细度不如高德）；
+   OSM（openstreetmap.de）→ 标准图正常加载。
+   切换 Esri↔高德时图钉坐标在 GCJ-02 / WGS84 间换算：30.292992,112.447728（高德）↔ 30.295403,112.441865（Esri），
+   来回切换后回到 30.292992,112.447728，误差 < 1e-6。
+3) 巴黎：主界面输入 48.8584, 2.2945（WGS84）→ 地图选址：
+   Esri 卫星（战神广场/军事学校，Jardin du Champ de Mars 等地名）→ Esri 街道（Avenue de Suffren、
+   Port de la Bourdonnais 等街道齐全），图钉位置不变；切回高德坐标也不变（境外无 GCJ 偏移）。
+   另点一处 → 确定选址 → 主界面 48.859787, 2.295628，输入坐标系自动 = WGS84，
+   状态栏「已从地图选取：48.859787, 2.295628（WGS84）」。
+4) 巴黎路线：Esri 街道图层下点 2 个途经点（2 点 · 176 m）→ 确定路线 →
+   「已选取路线：2 个途经点（WGS84），点「开始路线模拟」即可」→ ② 开始路线模拟（汽车·沿道路）→
+   约 1 s 自动进入预览页「汽车·沿道路」：OSRM 返回跨 Pont d'Iéna / Pont de l'Alma 的路网，
+   绿线严丝合缝压在 Esri 街道上（WGS84 图层未做 GCJ 转换，位置正确），蓝点从「起」沿绿线移动，
+   底部「当前位置 48.862466, 2.294233」。
+   logcat：D MockService: first shot 48.8618885,2.2933789 / preview bindService=true / preview service connected
+5) 预览页运行中切图层：Esri 浅灰 → 底图换浅灰 + 路名，绿线/蓝点位置不变（maxZoom 降到 16）；
+   OSM 官方源 → 灰屏不可达（绿线/蓝点照常）；改 openstreetmap.de 镜像后重装，OSM 正常。
+6) 卸载重装（install -r）后图层选择仍为上次（Prefs.map_layer）；最终把图层切回「高德」交付。
+7) 全程 logcat 无 FATAL/AndroidRuntime 崩溃。
+截图：docs\图层菜单-1.4.0.png、docs\全球图层-Esri卫星-巴黎-1.4.0.png、
+      docs\全球图层-Esri街道-巴黎-1.4.0.png、docs\全球路线预览-巴黎-1.4.0.png
+
+十三、智能图层 + 瓦片缓存 + 离线包（v1.5.0，2026-11-27 电脑 + 真机）
+0) 数据源探测（电脑 + 手机同一局域网，均无代理）：
+   高德海外 z≥10 为固定空白占位图（路网 179 B / 路名 192 B / 卫星 4235 B，CRC32 5A619C17 / D713F3CB / F6AB16AE，
+   两片不同海域字节完全一致）；高德港澳台 style=8"路名层"是不透明整张街道图（会盖住卫星），大陆是透明层；
+   OSM 官方 / Carto / OSM.fr 国内不可达，OSM.de（tile.openstreetmap.de）国内可直连；
+   Esri 只能用 server.arcgisonline.com（services. 子域失败）；Bing 旧瓦片端点 404。
+   → 方案：国内（含港澳台）默认高德、海外自动切 OSM.de / Esri；港澳台的卫星层改用 Esri 影像 + 地名；跨国境自动换源并换算坐标系。
+1) 电脑浏览器 JS 测试页（maptest.html = map.html 内联脚本 + 从 MapActivity/Geo 抽出的 SPEC/POLY，自带驱动脚本）：
+   荆州 L0 → region=cn crs=gcj，高德标准图（凤舞东路 / 航站楼）；
+   巴黎、首尔 L0 → region=abroad crs=wgs，OSM.de（塞纳河 / 耶拿桥 / 阿尔玛桥）；
+   香港、澳门、台北 L1 → region=hkmt crs=wgs，Esri 影像（旺角 / 圣安多尼堂区）；
+   深圳 L1 → cn/gcj，高德卫星 + 路名；26 个边界点 inHkmt 判定 MISMATCH=none；onBounds 回传正常。
+   截图：docs\智能街道-荆州高德-1.5.0.png、智能街道-巴黎OSM-1.5.0.png、智能卫星-香港Esri-1.5.0.png、智能卫星-深圳高德-1.5.0.png
+2) 电脑 JVM 回归（真实 TileCache.java / Geo.java + android.content.Context / webkit.WebResourceResponse / util.Log 替身）：
+   48 项 ALL PASS：parse 键名、serve 命中缓存、serve 未命中立即返回管道（<500 ms）、jpeg/png MIME、管道送达 18 267 B、
+   高德海外三张占位图拒绝且不落盘、fetchToCache 复用缓存 / 不可解析 URL false、
+   rejectTiny：大陆 style=8 空路名层 false、巴黎路名层 true、大陆卫星 true、Esri false；tileInChina 由键名反算；
+   大陆空路名层 fetchToCache 成功并落盘（count 9 → 10）；clear 后 count=0；Geo 26 点 inChina/inHkmt 全对。
+3) 真机（解锁后可见屏幕，Wi-Fi）：
+   打开地图：标题「图层：智能街道」，荆州沙市机场一带高德标准图，底部「30.292992, 112.447728」，
+   logcat：D MapActivity: region=cn crs=gcj / layer now 0
+   图层菜单：8 项，前两项「智能街道（国内高德 / 海外 OSM·Esri，自动切换）」「智能卫星（国内高德卫星 / 港澳台及海外 Esri 卫星，自动切换）」
+            + 高德标准 / 高德卫星+路名 / Esri 街道 / Esri 卫星+地名 / Esri 浅灰 / OSM 标准（openstreetmap.de 镜像）。
+   切「智能卫星」：高德卫星 + 路名（凤舞东路 / 广场中路 / 航站楼），attribution「Leaflet | © 高德」，region=cn crs=gcj。
+   香港：主界面输入 22.3193, 114.1694 → 地图落在旺角（黃金電腦商場 / 高登 / 櫻桃街公園 一带），Esri 影像 + 繁体地名，
+        attribution「Leaflet | Tiles © Esri」，logcat：region=hkmt crs=wgs。
+   跨境自动换源：在 12 级向北拖过深圳河 → 底图自动换成高德卫星 + 路网（深圳站 / 罗湖区 / 盐田区），attribution「© 高德」，
+        logcat：region=cn crs=gcj + region crs -> gcj，图钉坐标同步换算成 GCJ-02（22.372244, 114.169413）。
+   离线包：「离线包（当前视野）」→ 对话框「离线地图包 · 当前视野「智能卫星」」：
+        下载 10–13 级：115 张 ≈ 2.8 MB / 12–15 级：126 张 ≈ 3.1 MB / 14–17 级：225 张 ≈ 5.5 MB / 清空离线缓存（13.5 MB，551 张）
+        选 14–17 级 → 底部「离线包 14–17 级：125 / 225 张」（12 s 时）→ 约 25 s 后进度文字消失（完成 Toast 一闪而过未截到），
+        再开菜单：清空离线缓存（13.5 MB，551 张），即缓存 324 → 551（225 张卫星 + 2 张尚未缓存的标注层）。
+        复测（地图停在 15 级，视野更大 → 同一档 437 张）：logcat：D MapActivity: offline pack 离线包 14–17 级 ok=437/437 in 32s。
+   断网验证：adb shell svc wifi disable; svc data disable → 在 14 / 15 / 16 级之间缩放、拖动，
+        底图完整无灰格（截图 docs\真机-离线断网-荆州-1.5.0.png），logcat -s TileCache:D 为 0 条；网络已恢复。
+   修复记录：第一版离线范围只包当前视野，缩小时边缘露灰且大陆空路名层（<300 B）被当成占位图拒绝缓存 →
+        tileRange 改为四周各多包"半个视野 + 1 张"；rejectTiny 改为"高德且非大陆 style=8 路名层"；修复后断网 0 错误。
+4) 真机早先一轮（锁屏后台探针，临时 debuggable + exported 测试包，已移除钩子并换回正式包）：
+   巴黎 L0 region=abroad crs=wgs + osmde-14/15/16 瓦片落盘，离线包 ok=2/2；香港 / 澳门 L1 hkmt/wgs + Esri 影像与地名瓦片；
+   深圳 L1 仍 cn/gcj；断网后打开巴黎 14 级无任何 IO 错误。
+   踩坑：ColorOS 锁屏后冻结后台应用网络（Destroyed live tcp sockets），需 dumpsys deviceidle whitelist +com.rea.mockloc 才能后台联网，
+   测完已移除白名单；am start 传坐标必须 --ed（--ef 被 getDoubleExtra 忽略）。
+5) 最终包校验：aapt2 dump xmltree → versionCode 12 / 1.5.0，MapActivity exported=false，无 debuggable；
+   dex 不含测试钩子（testJs / testPackRange）；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64；
+   adb install -r → Success；手机临时设置全部恢复（stay_on_while_plugged_in=0，不在 deviceidle 白名单，Wi-Fi/数据开启）。
+截图：docs\真机-图层菜单-1.5.0.png、真机-智能卫星-香港Esri-1.5.0.png、真机-智能卫星-深圳高德-1.5.0.png、
+      真机-离线包-荆州-1.5.0.png、真机-离线断网-荆州-1.5.0.png
+
+十四、1.6.0 离线包只下缺失 / 实际位置 / 新排版（同一台手机，Wi-Fi，解锁亮屏）
+
+1. 构建
+$ pwsh -File build-apk.ps1 -WorkDir D:\REA\work\mockloc-build
+构建完成：dist\定位模拟器-1.6.0.apk   versionCode 13 / 1.6.0   128,459 B
+aapt2 dump xmltree：.MapActivity exported=false；无 debuggable
+$ adb install -r dist\定位模拟器-1.6.0.apk → Success
+$ adb shell sha256sum <pm path> → 1bb7dd72…184a2 与 dist 一致
+
+2. 电脑 JVM 回归（jvmtest\run.ps1，新增 2 项 rejectTiny 边界）
+PASS | rejectTiny false for mainland blank street tile |   （amap-rd-17-106478-53932，荆州）
+PASS | rejectTiny true for Paris street tile |          （amap-rd-15-16592-11272）
+ALL PASS（50 项）
+
+3. 真机 · 离线包只下缺失（图钉在荆州新天地，另定位到碧桂园一带各测一次）
+第一轮（碧桂园视野）：菜单
+  10–13 级：已全部保存（100 张），无需下载
+  12–15 级：已全部保存（105 张），无需下载
+  14–17 级：需下载 45 张（已保存 194 张）≈ 1.1 MB
+  清空离线缓存（147 MB，6,019 张）
+  选 14–17 → logcat: offline pack 离线包 14–17 级 ok=41/45 skipped=194 of 239 in 3s
+  再开菜单 → 14–17 级：需下载 4 张（已保存 235 张）≈ 0.1 MB；缓存 6,060 张
+  那 4 张是大陆内 <300 B 的近空白街道格，旧 rejectTiny 把它们当海外占位拒掉 → 永远"还差 4 张"
+  → 修复：amap-rd- 键改为 !tileInChina(key)（大陆内照常缓存，海外占位仍拒）
+第二轮（修复后重装，图钉视野）：菜单
+  10–13 级：需下载 5 张（已保存 100 张）≈ 0.1 MB
+  12–15 级：需下载 32 张（已保存 89 张）≈ 0.8 MB
+  14–17 级：需下载 190 张（已保存 60 张）≈ 4.6 MB
+  选 14–17 → logcat: offline pack 离线包 14–17 级 ok=190/190 skipped=60 of 250 in 14s
+  再开菜单 → 14–17 级：已全部保存（250 张），无需下载；缓存 6,250 张
+  再点 14–17 → logcat 0 条新 offline pack 记录（线程未启动），只弹 Toast
+  结论：已保存瓦片不再计入进度、不再联网；全部已保存时点一下即结束。
+
+4. 真机 · 实际位置按钮（模拟停止状态）
+  点「实际位置」→ 05:42:56 LocationManagerService: network/passive provider added registration from 10410/com.rea.mockloc … maxUpdates=1
+  05:43:00.1 三个 provider removed registration（拿到定位后主动注销）→ Toast
+  截图：地图居中到 实际位置 30.321448, 112.274828（±179 m），蓝点 + 精度圈在碧桂园中央公园一带，图钉仍在原处
+  logcat 无 AndroidRuntime / TileCache 错误
+
+5. 新排版截图
+  docs\真机-主界面-1.6.0.png       浅灰底 + 白色圆角卡片：① 位置 / ② 模拟参数（含开始·停止·状态条）/ 路线模拟 / 工具 / 收藏
+  docs\真机-地图页-1.6.0.png       两行蓝色工具栏：标题 + 图层 / 离线包 / 回到图钉 / 实际位置；底部坐标 + 确定选址
+  docs\真机-实际位置-1.6.0.png
+  docs\真机-离线包-只下缺失-1.6.0.png
+  docs\真机-离线包-已全部保存-1.6.0.png
+
+6. 真机 · 模拟运行中点「实际位置」（回放分支）
+  主界面点「开始模拟」→ dumpsys activity services 出现 ServiceRecord（服务在跑）
+  打开地图页点「实际位置」→ logcat 0 条 "provider added registration"（运行态不向系统要位置）
+  Toast：模拟运行中：显示开始模拟前记录的实际位置（0 分钟前）
+  底部：实际位置 30.322127, 112.275182（±15 m）；蓝点落在碧桂园中央公园一带（与 4 的真实位置相差约 70 m，同一次真实定位的不同时刻）
+  截图：docs\真机-实际位置-模拟运行中-1.6.0.png
+  回主界面点「停止」→ ServiceRecord 0 条；按 HOME 后锁屏
+
+十五、1.7.0 底层 / 界面 / 后期方向改造（2026-11-28，同一台 OPPO PHM110 / Android 15）
+
+1. 构建
+$ build-apk.ps1 -WorkDir D:/REA/work/mockloc-build → dist\定位模拟器-1.7.0.apk
+versionCode 14 / 1.7.0，137,321 B；aapt2 badging：minSdk 21 / targetSdk 33
+apksigner v1+v2 通过，证书 CN=FakeLocationRebuild（与旧版同证书，可覆盖安装）
+$ adb install -r → Success；设备与本地 sha256 一致（12d2e1de…d617b）
+
+2. JVM 回归（jvmtest\run.ps1，27 项 ALL PASS）
+Coord.convert 三坐标系互转 / 幂等 / 海外不偏移；MockState idle/point/route 快照；
+GPX trkpt/wpt 与属性顺序颠倒、KML coordinates、导出 XML 转义与往返解析。
+
+3. 真机 · 首次引导
+冷启动弹「首次使用：三步配置」，文案含开发者选项/权限/悬浮窗与合规提示；
+点一次后不再弹出（Prefs guide_v17）。
+
+4. 真机 · 状态单一源与可展开状态栏
+点「开始模拟」：状态栏「运行中 · 注入 30.295399, 112.441883」，
+详情区「注入 WGS84 30.295399, 112.441883」；
+dumpsys location：gps/network 均为 [mock]，identity=com.rea.mockloc；
+点状态栏一次详情收起、再点恢复；点「停止」→「已停止」、provider 归零。
+全程 logcat 无 FATAL / AndroidRuntime 崩溃。
+
+5. 真机 · 场景模板 + 运动学 + ETA
+路线选 3 点（544 m）→ 模板选「城市驾驶」：速度自动 32 km/h、循环=循环，
+tvSceneHint 更新为「起步 3 秒加速 + 转弯减速」；取消「沿道路」、速度改 200 km/h 后开始。
+注入速度随时间上升（起步加速）：
+  t=1s vel=31.77 m/s → t=2s vel=41.20 → t=3s vel=55.56（=200 km/h 目标）
+折点处 bear 从 27.48° 变为 206.76°（转弯），下一圈回到 27.48°（循环）。
+状态栏含 ETA：「汽车 循环 · 200 km/h · 23% · 剩余 421 m · … · 约 8 秒」→ t=2s「65% · 约 4 秒」；
+详情区「进度 23% · 剩余 421 m · 预计 8 秒」（并新增实时 km/h 字段）。
+停止后 provider 归零，无残留。
+
+6. 真机 · 新增控件可见性
+场景模板 Spinner、tvSceneHint、导出 GPX / 导入 GPX/KML、收藏搜索框均在界面层级中可见。
+
+7. 边界
+运动学为简化模型（起步线性加速 + 折点减速），不含等红灯与坡度；
+GPX/KML 按 WGS84 处理，坐标系不匹配时需先在输入区切到 GCJ-02 再导入；
+深色模式随系统 uiMode 切换，未做独立手动开关。
+
+十六、1.8.0 路线缓存（方案 1）+ 可配置路由服务（方案 2）（2026-11-28，同一台 OPPO PHM110 / Android 15）
+
+1. 构建
+$ build-apk.ps1 -WorkDir D:/REA/work/mockloc-build → dist\定位模拟器-1.8.0.apk
+versionCode 15 / 1.8.0，141,417 B；apksigner v1+v2 通过（同证书）
+设备与本地 sha256 一致：439f1963…341d668；adb install -r Success
+
+2. JVM 回归（jvmtest\run.ps1，44 项 ALL PASS）
+新增：缓存键稳定/按模式·服务器·途经点区分、首次委托写入、二次命中、折线保真、
+切模式与切服务器各自触发新请求、清空、损坏文件自清理、LRU 上限 200 条、
+base URL 自动补 /route/v1/、空地址回退默认。
+
+3. 真机 · 控件与缓存计数
+新增控件均可见：路由服务输入框（默认显示公共 OSRM 地址）、应用按钮、
+路线缓存计数「路线缓存：N 条 · 0.0 MB」、清空缓存按钮；
+首次沿道路规划成功后计数从 0 → 1 条。
+
+4. 真机 · 缓存命中（含断网）
+同一组 3 个途经点（544 m）连续两次规划：
+  联网首次：logcat D/RouteCache: PUT …；预览标题「汽车·沿道路」，绿色真实路网折线；
+  再次启动：logcat D/RouteCache: HIT 458ad8afb413 profile=0；标题「汽车·沿道路（缓存）」。
+断网验证（svc wifi disable; svc data disable）：再次启动同一路线，
+  logcat 仅 HIT、无任何网络请求；标题仍为「汽车·沿道路（缓存）」，绿色路网折线完整，
+  蓝点实时跟随；截图 docs\真机-缓存PUT-1.8.0.png、真机-缓存命中-断网-1.8.0.png。
+网络已恢复（Wi-Fi enabled）。
+
+5. 真机 · 可配置路由服务
+  输入 192.168.1.10:5000（缺 scheme）点应用 → 状态条「服务器地址需以 http:// 或 https:// 开头」，未保存；
+  输入 http://192.168.1.10:5000 点应用 → 状态条「路由服务器已设为：http://192.168.1.10:5000」；
+  force-stop 重启后输入框仍为该地址（Prefs 持久化）；
+  清空后点应用 → 「已恢复默认 OSRM 公共服务」。
+
+6. 边界
+缓存键用途经点 6 位小数哈希：选点像素位置略有差异会视为不同路线并重新联网；
+缓存解决「重复路线 / 断网复用」，不解决「断网规划全新路线」（需方案 3 本地引擎）。
+清空缓存按钮会删除 routecache 目录全部条目；LRU 达 200 条后淘汰最旧 15%。
+
+
+================ 十七、v1.9.0 密钥授权（2026-11-30） ================
+
+1. 构建
+$ build-apk.ps1 → dist\定位模拟器-1.9.0.apk
+versionCode 16 / 1.9.0，162,673 B
+SHA-256 983396466A813F113A91A0639C184B3C7DA9F0E255E80FEE4BC06F875EA16DF6
+apksigner verify → Verifies，v1=true / v2=true，证书 DN CN=FakeLocationRebuild（与 1.8.0 同证书，可覆盖安装）
+aapt2 dump badging → launchable-activity name='com.rea.mockloc.LicenseActivity'
+classes.dex 内含 LicenseActivity / LicenseCodec / License / MainActivity / MockService
+
+2. 协议互通（jvmtest\LicenseInteropTest.java，58 项 ALL PASS）
+   Python license_core.py 生成 6 组向量（长期 / 1天 / 30天 / 365天 / 3650天 / 通用密钥），
+   Java 端验证：解析设备码·时长·类型、重签字节级一致、分组格式容错、
+   篡改 / 错主密钥 / 截断 / 空密钥全部拒绝、绑定密钥拒绝异机、通用密钥接受任意设备、到期与长期计算。
+   Python 端 self_test 同步 PASS。
+
+3. 管理端后端（授权管理端 selftest_admin.py，24 项 ALL PASS）
+   签发 / 统计 / 备注 / 停用启用 / 改备注 / 换发 / 删除 / 导出 CSV / 自动备份；
+   在线核验服务 /health 正常，/check 有效通过、错设备码拒绝、停用实时拒绝，
+   首次核验自动写入激活时间与到期时间。全部在临时库执行，不污染正式 license.db。
+
+4. 端到端（e2e_interop.py + jvmtest\LicenseFileTest.java）
+   管理台真实签发 3 把密钥 → APK 端 Java 算法全部 OK：
+     dev=ABCDEFGHJKMNPQRS dur=720h kind=M（30 天绑定）
+     dev=WXYZ123456789ABC dur=0h  kind=P（长期）
+     dev=**************** dur=168h kind=T（通用 7 天）
+
+5. 桌面授权管理端
+   PyInstaller onefile EXE 14,596,311 B；冻结环境启动自检 OK（runtime.log 记录 UI 地址，无 WebView 回退）；
+   桌面入口为程序本体的硬链接（同 inode），双击启动实测 OK；
+   窗口 pywebview + WebView2，UI 见 授权管理端\ui.html（明暗主题 / 光晕 / 入场 / 涟漪 / 抽屉 / Toast / 数字滚动）。
+
+6. 边界（如实说明）
+   本轮 adb devices 为空（未连接真机），因此没有真机 UI 截图与点按验证；
+   已提供 install-apk.bat 一键安装并拉起 .LicenseActivity，连上手机执行即可看到首屏「授权验证」页。
+   在线核验需手机与电脑同局域网；纯离线模式下停用 / 删除不实时生效，需让客户改用换发后的新密钥。
+
+
+================================================================================
+十八、v1.9.1 L1 防逆向加固（2026-11-30）
+================================================================================
+
+背景：对 v1.9.0 成品做静态实证，从 classes.dex 的字符串池中直接读出完整明文主密钥
+`REA-MOCKLOC-LIC-2026-9F7C3A51D8E4`（源码里拆成三段拼接，但被 javac / d8 常量折叠）；
+类名 / 方法名 / payload 格式全部明文；构建脚本中 proguard / r8 / obfus 出现次数为 0；
+且无运行时签名校验 —— 改 dex 重签名即可绕过首屏。
+
+改动（密钥协议、master.key、设备码、88 位密钥格式、管理端全部未变）：
+1. R8 标识符混淆：build-apk.ps1 第 4 步 d8 -> java -cp d8.jar com.android.tools.r8.R8，
+   keep 规则 app/proguard-rules.pro（-dontshrink / -dontoptimize，只混淆）。
+2. 主密钥与期望证书指纹改为 byte[] 异或 + 位置因子、运行时还原：
+   LicenseCodec.secret() / Fingerprint.unmask() / 构建脚本 MaskBytes() 三者公式严格一致。
+3. Integrity.java：运行时两道校验 —— 签名证书 SHA-256（期望值硬编码在 dex 内，加密存放）
+   + classes.dex SHA-256（期望值在 assets/integrity.dat，构建期按 dex 生成）。
+4. 门禁：License.current / LicenseActivity / MockService 三处调用，失败禁用激活并给中文提示。
+5. build-apk.ps1 在 javac 前按当前 keystore 动态生成编译副本 Fingerprint.java；
+   签名后做自洽检查（APK 内 dex 哈希 == integrity.dat 还原值）。
+6. 版本 versionCode 17 / 1.9.1。
+
+验证结果：
+1. 静态验收（jvmtest/verify_apk_hardening.py）19 项 ALL PASS
+   - dex 中主密钥明文 / 证书指纹明文均消失；
+   - LicenseCodec / License / Integrity / Fingerprint 类名均已混淆；
+   - 4 个 Manifest 组件类名与 5 个 JS 接口方法名保留；
+   - assets/integrity.dat 存在且与 classes.dex 自洽（7CF5DC6A…6399A）；
+   - stage 生成的 Fingerprint.ENC 还原 == 实际证书 SHA-256 1EE23B90…A1B64。
+2. dexdump：dex 共 126 个类，全部在 com.rea.mockloc 包下，绝大多为 A / B / C / A0 等短名；
+   integrity.dat / classes.dex / SHA-256 字符串与中文校验提示均在，证明自校验代码未被裁剪。
+3. apksigner verify --verbose：Verifies，v1 / v2 / v3 均 true，单签名者，证书指纹不变。
+4. aapt2 dump badging：versionCode 17 / versionName 1.9.1，
+   launchable-activity = com.rea.mockloc.LicenseActivity。
+5. JVM 回归：FingerprintTest 5 项 ALL PASS（指纹还原、unmask 往返、主密钥还原、密钥仍 88 位且可解析）；
+   LicenseInteropTest 58 项 ALL PASS（跨语言互通、篡改/错密钥/错设备码全拒绝）。
+6. 管理端 selftest_admin.py 24 项 ALL PASS；
+   e2e_interop.py 真实签发 3 把 -> LicenseFileTest.java（用加固后 LicenseCodec 重新编译）3 把全 OK。
+7. 构建期自洽检查 OK；成品 154,547 B，SHA-256 82547E0B…43B4。
+8. 桌面独立交付包已同步为 1.9.1，旧 1.9.0 归档到「旧版本备份」（未删除）；
+   zip 逐项哈希一致、testzip 无损坏。
+
+边界（如实说明）：
+- adb devices 仍为空，未做真机运行时验证。两道自校验逻辑已通过构建期自洽检查 +
+  JVM 常量还原测试 + stage 指纹注入一致性测试，但「真机上 GET_SIGNATURES 返回值与期望值一致」
+  需连手机实装确认。若真机出现校验失败提示，优先检查是否用了改包 / 重签的 APK，
+  以及 keystore 是否与构建时一致（换 keystore 必须重新跑 build-apk.ps1）。
+- L1 只是抬高成本：动态 Hook / 内存 dump 仍可拿到运行时还原后的主密钥，
+  对称 HMAC 也意味着拿到主密钥即可伪造密钥。根治需改为非对称签名，见 README 1.4 节。
+
+================================================================================
+十九、v1.9.2 ML2 非对称授权 + 收藏中心（2026-12-02）
+================================================================================
+构建：pwsh -File build-apk.ps1 -WorkDir D:\REA\work\mockloc-build
+产物：dist\定位模拟器-1.9.2.apk
+大小：166,912 B
+SHA-256：E3386428853D5B4960E30DED5408EA7214DEF655926EAA72FB19C09257057688
+versionCode 18 / versionName 1.9.2 / minSdk 21 / targetSdk 33
+
+1. 授权协议（ML2，ECDSA P-256）
+   - 载荷 "ML2|dev16|dur5|kind1|seq8"（37 字节），签名 ECDSA-P256-SHA256 原始 r||s（64 字节），
+     密钥 = "ML" + Base32(载荷) 60 位 + Base32(签名) 103 位 = 165 位；
+   - APK 内只保留公钥（X.509 SPKI 91 字节，异或 + 位置因子打散）；
+   - dex 静态扫描：base64 公钥串、公钥 x/y、私钥标量均不存在；仅存 "ML2" 前缀与算法名（通用字符串）；
+   - 客户端不依赖 Provider（Android 5.0+ 自带 EC / SHA256withECDSA），原始签名由 Java 侧拼 DER 后验签。
+
+2. 管理端（Python 纯实现，无第三方依赖）
+   - ec_p256.py：曲线常量、点加/倍乘、签名/验签、DER 转换、SPKI 组装；python ec_p256.py 自检 OK；
+   - gen_keys.py：已生成固定密钥对（重跑不会轮换）；license_priv.py 私钥标量打散存放；
+   - license_core.py：改写为 ML2，python license_core.py 自检全通过（签发/解析/篡改拒绝/到期计算）；
+   - 管理端 exe 用 PyInstaller 6.22.3 重建，hiddenimports 补 ec_p256 / license_priv；
+     APP_VERSION 与 apk_version 改 1.9.2，APK_EXPECTED_SHA256 改为本版哈希。
+
+3. JVM 回归（jvmtest\run.ps1）
+   - 原有 44 项 ALL PASS（坐标换算 / 状态机 / 路由缓存 / GPX 等，未回归）；
+   - 新增 LicenseMl2Test：16 项 ALL PASS（长度 165 / 前缀 ML / 验签通过 / 载荷解析 / 到期计算 /
+     大小写与分隔符容错 / 篡改位拒绝 / 设备码匹配与不匹配 / 短密钥拒绝 / SPKI 91 字节且稳定）；
+   - 密钥由 run.ps1 调用管理端 Python 现场签发，实现「Python 签发 → APK 代码验签」的跨语言互通验证。
+
+4. APK 静态校验
+   - apksigner verify --verbose：Verifies；v1 / v2 / v3 全 true；证书指纹 1EE23B90…A1B64 不变；
+   - aapt2 dump badging：package com.rea.mockloc，versionCode 18，versionName 1.9.2，
+     launchable-activity = com.rea.mockloc.LicenseActivity（首屏授权门禁保留）；
+   - dexdump：133 个类（1.9.1 为 126，新增椭圆曲线验签与收藏中心代码），类名仍为 A/B/C 等混淆名。
+
+5. 功能改动（1.9.2）
+   - 地图页选点模式新增「☆ 收藏」按钮，把当前图钉坐标（按当前图层坐标系）写入收藏并弹窗命名；
+   - 「开始路线模拟」成功后不再自动跳地图预览，留在主界面显示状态（确定选址/确定路线本来就回主界面）；
+   - 单次路线到达终点后不再摘除测试 Provider：routeFinished=true、速度 0、持续在终点注入，
+     状态显示「已到达终点（定位保持在终点）」；手动停止才恢复真实定位；
+   - 新增路线收藏（名称|模式|速度|循环|沿道路|坐标系|全部途经点），与位置收藏共用一个「收藏」对话框
+     （位置/路线两个页签 + 搜索 + 点击载入 + 长按改备注/删除），入口移到主界面右上角并实时显示总数；
+   - 主界面改为固定标题栏 + 可滚动内容；收藏列表改为双行（名称 + 坐标/模式摘要），空列表有引导文案。
+
+6. 尚未完成的真机验证（如实记录）
+   - 已连上的测试机为 MIUI（MI 6X / Android 9，serial dc0d93e），系统限制：
+     adb install 返回 INSTALL_FAILED_USER_RESTRICTED，且安装确认弹窗内 adb 注入的点击/按键全部被拦截，
+     因此本轮无法在真机上完成 1.9.2 的安装与截图验证；
+   - 需要在手机「开发者选项」中打开「USB安装」与「USB调试（安全设置）」，或直接在手机上点开 APK 手动安装，
+     之后才能做真机 UI / 收藏 / 终点保持的实测。
+   - 若真机出现「签名校验失败」，先确认安装的是 build-apk.ps1 用同一 keystore 产出的包。
+
+二十、v1.9.2 真机验证 + v1.9.3 在线更新（GitHub Release）
+
+1. 真机环境变更
+   - 本轮连上的是 OPPO PHM110（serial 995a270f，Android 15），不是之前的 MIUI（dc0d93e）；
+     ColorOS 不做 UI 注入拦截，adb install 与 input tap 均正常，之前的「装不上」问题消失。
+
+2. v1.9.2 真机验证结果（全部通过）
+   - adb install -r dist\定位模拟器-1.9.2.apk → Success；
+     dumpsys 显示 versionName=1.9.2 / versionCode=18，firstInstallTime 仍是 2026-11-26（覆盖升级，数据保留）；
+   - 首屏授权页正常，设备码 094K-A95K-995F-EEQZ；用管理端现场签发 ML2 密钥
+     （dev=094KA95K995FEEQZ，dur=720h）粘贴 → 激活并进入 → 成功跳转 MainActivity；
+   - 主界面为 1.9.2 新排版：固定蓝色标题栏 + 「收藏」在右上角 + 可滚动卡片；
+   - appops MOCK_LOCATION 已 allow；点「开始模拟」后 logcat 输出
+     MockService: first shot 30.3726903,112.2056430，dumpsys location 出现
+     「gps provider [mock]」「identity=10410/com.rea.mockloc」，状态条显示「运行中 · 注入 30.372690, 112.205643」；
+   - 收藏中心：位置收藏 1 / 路线收藏 0 → 地图页「☆ 收藏」保存「地图点 30.3702,112.2114」→
+     强制停止重进后仍显示「收藏 1」，说明 Prefs 落盘正常；
+   - 路线：地图点 2 个途经点 → 确定路线 → 回主界面（不跳预览），下拉选「单次（到终点停止）」→ 开始路线模拟；
+     进度跑到 100% 后通知与状态条文案为
+     「汽车·沿道路 单次 · 已到达终点（定位保持在终点） · 30.371277, 112.205767」，
+     6 秒后坐标未变，确认终点保持生效；
+   - 路线收藏：保存后「路线收藏 1」，列表双行显示「路线 1 · 30.371,112.210→30.369,112.212」/
+     「汽车 · 2 个点 · 40 km/h · 沿道路」，与位置收藏共用同一对话框的两个页签。
+
+3. v1.9.3 在线更新实现（新增量）
+   - UpdateManager（GitHub Release latest / 自建 update.json 两种源）+ ApkFileProvider（手写最小 provider）；
+   - AndroidManifest：REQUEST_INSTALL_PACKAGES、provider 声明、networkSecurityConfig，versionCode 20 / 1.9.3；
+   - MainActivity：底部「v1.9.3 · 检查更新」（点击检查 / 长按设更新源）、静默检查 6 小时节流、
+     「跳过此版本」、下载进度弹窗、安装权限引导；
+   - res/xml/network_security_config.xml：默认禁明文，仅放行 127.0.0.1 / localhost；
+   - proguard-rules.pro：补 -keep com.rea.mockloc.ApkFileProvider（否则混淆后启动即 ClassNotFoundException，本轮实际踩到并修复）。
+
+4. v1.9.3 更新链路真机自测（adb reverse + 本地清单）
+   - 本机起 python -m http.server 8099，adb reverse tcp:8099 tcp:8099，
+     update.json 指向 mockloc-1.9.4-test.apk（versionCode 20）；
+   - App 内长按版本行填源 http://127.0.0.1:8099/update.json → 点检查：
+     弹窗「发现新版本 / 当前 v1.9.3 / 最新 v1.9.4（清单）/ 171 KB / 更新内容…」；
+   - 首次点「立即更新」时，下载完成但被校验拦下：提示「下载到的包版本不比当前新」
+     （第一次误把 1.9.3 当测试包，正好证明版本校验生效）；
+   - 换成真正的 versionCode 20 测试包后再次更新：弹「需要一次安装授权」→ 去授权 →
+     ColorOS「安装未知应用」开关打开 → 回来再更新 → 系统安装器显示
+     「定位模拟器 / 版本 1.9.4 / 大小 171 KB / 来自"定位模拟器"」→ 点安装 → Success；
+   - dumpsys 显示 versionCode=20 / versionName=1.9.4，覆盖安装后授权状态与收藏数量均保留；
+   - 为让正式包能回落到交付版本，把 1.9.3 的 versionCode 定为 20（与测试包同号可直接覆盖），
+     重装后 dumpsys 为 versionName=1.9.3 / versionCode=20，收藏仍为 2，模拟注入正常。
+
+5. 产物
+   - dist\定位模拟器-1.9.3.apk，175,261 字节，
+     SHA-256 CBC66CB79749F70EA8A1EB9D887AE215511A5F46FA539AA6C1078D121C1D87CD；
+   - 签名证书 SHA-256 仍为 1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64（v1/v2/v3 全通过）；
+   - tools\publish-github-release.ps1：给定 owner/repo + GITHUB_TOKEN，自动建 Release 并上传 APK。
+
+6. 待办
+   - App 内更新源默认值（UpdateManager.DEFAULT_SOURCE）仍为空，需要在拿到 GitHub 仓库后写入并重打；
+     在此之前用长按版本行手工填 owner/repo 也能用。
+
+7. 内置默认更新源（2026-12-02 追加）
+   - UpdateManager.DEFAULT_SOURCE 由空改为 "lumsnowp-cmyk/lumsnoowp"；
+   - 404 文案改为「更新源返回 404：仓库不存在、仓库未设为公开，或该仓库还没有发布 Release」；
+   - 重打包并覆盖安装，真机清掉旧的手工更新源后点「检查更新」，
+     弹出上述 404 提示 → 证明请求确实打到了 api.github.com，链路与默认源生效；
+   - 该仓库目前对匿名请求返回 404（账号 lumsnowp-cmyk 的 public_repos = 0），
+     需要设为 Public 才能被 App 读取，发布 Release 还需要一个 PAT。
+   - 新产物：dist\定位模拟器-1.9.3.apk，175,261 字节，
+     SHA-256 8C8E8903F72E9FF1EE0BEF31733371A05DA12591E5561C1451AF43C2DF9AB11F。
+
+二十一、GitHub Releases 在线更新端到端打通（2026-12-02）
+--------------------------------------------------------
+1. 仓库修正
+   - 目标仓库最终确认为 lumsnowp-cmyk/lumsnowp（public、default_branch=main）；
+   - UpdateManager.DEFAULT_SOURCE 改为该仓库；
+   - 新增 explain404()：/releases/latest 404 时先探 /repos/{repo}，
+     能通再探 /releases?per_page=1，从而区分「仓库不存在/私有」与
+     「仓库在但没发 Release」；后者提示中文文案。
+
+2. 仓库初始化
+   - 原仓库为空（commits 409），先用手机 Chrome 走网页编辑器提交 README.md，
+     得到首个 commit ef74602，使 Release 的 tag 有可指向的提交。
+
+3. 发布 v1.9.3 / v1.9.4
+   - 网页端上传二进制失败（Chrome for Android 的附件选择器只给相机/摄像机/媒体，
+     且上传接口对该会话返回通用错误），改用 REST API 发布；
+   - 认证走 GitHub CLI 的设备码流程（client_id 178c6fc778ccc68e1d6a，scope=repo），
+     sudo 用「邮件验证码」通道，在手机 Gmail 中取码完成；
+   - POST /repos/lumsnowp-cmyk/lumsnowp/releases 建 v1.9.3、v1.9.4，
+     POST uploads.github.com/.../assets?name=... 挂 APK；
+   - 删除过程中产生的两个草稿 Release（其中之一误挂了 test-upload.zip）。
+
+4. 真机验证（OPPO PHM110 / Android 15 / serial 995a270f）
+   - 机内版本 1.9.3（vc20）→ 点「检查更新」→
+     弹窗「发现新版本 / 当前 v1.9.3 / 最新 v1.9.4（GitHub） / 171 KB / 更新内容」；
+   - 点「立即更新」→ App 内进度条 0→100%（下载源为 GitHub Releases，
+     实测 2~5 KB/s，171 KB 约 50 秒）；
+   - 校验通过后调起 ColorOS 安装器（版本 1.9.4 / 171 KB / 来自“定位模拟器”）
+     → 点「安装」→ 成功；
+   - dumpsys package：versionCode=21、versionName=1.9.4，
+     firstInstallTime 仍为 2026-11-26 22:29:59（覆盖安装，未卸载）；
+   - 升级后：激活状态保留（直接进主界面）、右上「收藏 2」保留、
+     MOCK_LOCATION appop=allow、点「开始模拟」状态栏显示
+     「运行中 · 注入 30.372690, 112.205643」并弹出悬浮窗 → 功能完整。
+
+5. 产物
+   - dist\定位模拟器-1.9.4.apk，175,261 字节，
+     SHA-256 6121DCC7C0A97D76EA81C88A363D407B60DD009C10AD361C127BB68BFC639F93；
+   - 直链 https://github.com/lumsnowp-cmyk/lumsnowp/releases/download/v1.9.4/mockloc-1.9.4.apk
+   - 匿名下载复核：175,261 字节，SHA-256 与本地构建一致。
+
+6. 待办 / 限制
+   - 发新版仍需 GITHUB_TOKEN 或网页手动拖 APK；本次 token 用完即删，仓库无凭据残留；
+   - 仓库必须保持 Public；最后一步安装必须由用户点系统安装器。
+
+二十二、v1.9.5 地图风格主界面 + 内置离线包端到端（2026-12-02 23:44-23:52，OPPO PHM110 / 995a270f）
+1. 构建与安装
+   - 离线包：PC 端脚本下载高德街道瓦片（webrd style=8）荆州市域 z10-11 + 城区 z12-15 共 1138 张 / 5.6 MB，全部成功，写入 app/src/main/assets/tiles + index.txt；
+   - build-apk.ps1 构建两次：首版真机暴露 TileCache.assetResponse NPE（serve 直调未初始化索引，shouldInterceptRequest 崩溃退回桌面），修复后重构建；
+   - 最终 APK 6,354,270 字节，SHA-256 F2154D828ECE5E0D754BBEA48682A36781BA8696414A2B079260AC8362E6B623，adb install -r 覆盖安装 Success，激活/收藏数据保留。
+2. 主界面（设计稿逐项核对）
+   - 整屏地图底图：内置离线瓦片直接渲染出荆州站/站前广场/凤鸣大道/汉庭酒店等 POI 与道路绿地水系 ✓；
+   - 左上角白色悬浮标签「定位模拟器」+ 蓝色定位点 ✓；下方运行状态条 ✓；
+   - 右侧 +/− 缩放按钮组与「层」按钮 ✓；左下角比例尺（500 m）✓；
+   - 底部三栏：定位和模拟参数（默认高亮展开）/ 模拟路线 / 收藏夹 2，点击切换、再点收起为纯地图 ✓；收藏面板复用收藏中心（位置收藏 1 / 路线收藏 1、搜索、列表完整）✓；
+   - 主题换 MainTheme 去掉蓝色 ActionBar；面板固定高度（参数/路线 320dp、收藏 400dp），避免挤没地图区（首版 wrap_content 曾把地图压成 0 高、底栏推出屏外）。
+3. 交互与模拟链路
+   - 点地图选点：坐标输入框实时更新（30.370172→30.373527 等），GCJ-02 自动对齐，状态条「已选点：…」✓；
+   - 开始模拟：状态条与面板状态同步「运行中 · 注入 30.376046, 112.206669」，GCJ→WGS84 换算正确（30.373527/112.212424 → 30.376046/112.206669），悬浮窗「模拟中 …」带停止按钮 ✓；
+   - 停止模拟：状态「已停止」，悬浮窗消失，运行蓝点隐藏 ✓。
+4. 交付
+   - 桌面「定位模拟器合集」（E:\C盘搬家\用户文件夹\Desktop\定位模拟器合集\）：定位模拟器-1.9.5.apk、mockloc-1.9.5.apk、1.9.5 更新说明.txt；此后本项目交付默认保存到该文件夹。
+
+========== 二十三、v1.9.6 界面迭代真机验证（2026-12-03） ==========
+1. 面板拖动手柄：展开面板后顶部出现「——」手柄；从手柄上拖 694px，面板随之变高到约 72% 屏高（m209_dragup.png）；从手柄下拖到很矮松手，面板整体收起只剩底部三栏（m209_collapse.png）✓
+2. 一键离线包：参数面板「① 位置」下方出现「离线地图包」卡片，显示「本机缓存 7630 张 · 61.0 MB」；点「一键下载当前视野离线包（10–15 级）」→ 状态条先「正在获取当前视野…」，后台补下 14 张缺失瓦片（缓存变 7644 张 · 61.1 MB），随后提示「当前视野离线包已完整，无需下载」（m209_packB.png）✓
+3. 收藏夹：只剩「位置收藏 0」整行页签，无路线收藏页签；搜索框提示「经纬度填写搜索」；底部「收藏夹」只计位置收藏（m209_fav.png）✓
+4. 图标拆分：标题标签无蓝点；缩放组下新增蓝色圆形定位按钮，地图拖偏后点它回中到注入点（m209_off.png → m209_center.png）；图层按钮为 layers 图标；地图定位标记为纯圆形无箭头（m209_main.png）✓
+5. 全程 AndroidRuntime 无崩溃；versionCode=23 / versionName=1.9.6，签名与历史一致覆盖安装成功。交付：合集文件夹 定位模拟器-1.9.6.apk + mockloc-1.9.6.apk + 1.9.6 更新说明.txt。
+

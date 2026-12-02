@@ -1,0 +1,2309 @@
+package com.rea.mockloc;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.provider.Settings;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.view.MotionEvent;
+import android.view.View;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class MainActivity extends Activity {
+
+    private static final int REQ_PERM = 1001;
+    private static final int REQ_MAP = 1002;
+    private static final int REQ_ROUTE = 1003;
+    private static final int REQ_IMPORT_GPX = 1004;
+
+    /** 场景模板：匀速 / 城市驾驶 / 日常步行 / 骑行（1.7.0） */
+    private static final String[] SCENES = {"标准（匀速）", "城市驾驶", "日常步行", "骑行"};
+    /** 每个模板：{速度 km/h, 循环模式, 运动学开关} */
+    private static final int[][] SCENE_PARAMS = {
+            {40, MockService.LOOP_CYCLE, 0},
+            {32, MockService.LOOP_CYCLE, 1},
+            {5, MockService.LOOP_ONCE, 0},
+            {15, MockService.LOOP_PINGPONG, 1}
+    };
+
+    private static final String[] ROUTE_MODE_NAMES = {"汽车", "步行", "自行车"};
+    private static final String[] ROUTE_SPEED_DEFAULTS = {"40", "5", "15"};
+
+    private EditText etLat;
+    private EditText etLng;
+    private EditText etAlt;
+    private EditText etAcc;
+    private Spinner spCoord;
+    private Spinner spDecimals;
+    private Spinner spRadius;
+    private Spinner spInterval;
+    private TextView tvStatus;
+
+    // ---- 2.0 地图主屏 ----
+    private WebView webMap;
+    private boolean mapReady;
+    /** 主屏地图当前显示坐标系是否为 GCJ-02（智能图层按中心点变化） */
+    private boolean mapGcj = true;
+    private TextView tvMapStatus;
+    private TextView tvScale;
+    /** 当前展开的功能面板：0 参数 / 1 路线 / 2 收藏夹 / -1 收起 */
+    private int openPanel = 0;
+
+    private static final double[] SCALE_STEPS = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000};
+
+    // ---- 面板拖动手柄 ----
+    private View panelBox;
+    private int defaultPanelH;
+
+    // ---- 主屏一键离线包 ----
+    private double bW, bS, bE, bN, cLat, cLng;
+    private MapActivity.Sub activeSub;
+    private static volatile Thread packThread;
+
+    /** 1.9.3 在线更新入口与弹窗 */
+    private TextView tvUpdate;
+    private AlertDialog updateDlg;
+    private boolean updateCheckedThisRun;
+
+    private TextView tvRouteInfo;
+    private Spinner spRouteMode;
+    private Spinner spRouteLoop;
+    private EditText etSpeed;
+    private CheckBox cbSnapRoad;
+    private String filtered = "";
+
+    /** 路线途经点（坐标系见 routeGcj），元素 {lat, lng} */
+    private final List<double[]> routePoints = new ArrayList<double[]>();
+    /** routePoints 是否为 GCJ-02（高德图层选的）；false = WGS84（全球图层选的） */
+    private boolean routeGcj = true;
+    private boolean pendingRouteStart = false;
+    /** OSRM 规划进行中：期间服务尚未 running，轮询不能提前解绑 */
+    private boolean routePlanning = false;
+    /** 最近一条已规划路线（WGS84），供地图预览页绘制 */
+    private double[] previewLats;
+    private double[] previewLngs;
+    private String previewLabel;
+
+    private final int[] decimalsValues = {0, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4};
+    private final int[] radiusValues = {0, 50, 100, 300, 500};
+    private final long[] intervalValues = {100, 150, 250, 350, 450, 1000};
+
+    private MockService.LocalBinder binder;
+    private boolean bound = false;
+    private boolean pendingStart = false;
+
+    private final List<String> points = new ArrayList<>();
+
+    // ---- 收藏中心（1.9.2）：位置收藏 + 路线收藏同一个对话框 ----
+    private static final int FAV_TAB_POINTS = 0;
+    private static final int FAV_TAB_ROUTES = 1;
+    private final List<String> routes = new ArrayList<>();
+    private final List<String> visibleRoutes = new ArrayList<>();
+    private ListView lvFav;
+    private EditText etFavSearch;
+    private Button btnFavTabPoints;
+    private Button btnFavTabRoutes;
+    private TextView tvFavHint;
+    private int favTab = FAV_TAB_POINTS;
+    private final List<String> favVisible = new ArrayList<>();
+    private ArrayAdapter<String> favAdapter;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private boolean lastRunning = false;
+
+    private final ServiceConnection conn = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {
+            binder = (MockService.LocalBinder) service;
+            bound = true;
+            binder.setListener(new MockService.Listener() {
+                @Override
+                public void onState(final MockState state) {
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            applyState(state);
+                        }
+                    });
+                }
+            });
+            if (pendingStart) {
+                pendingStart = false;
+                if (pendingRouteStart) {
+                    pendingRouteStart = false;
+                    doStartRoute();
+                } else {
+                    doStart();
+                }
+            }
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            binder = null;
+            bound = false;
+        }
+    };
+
+    /** 服务状态唯一真源：Activity 只消费服务发布的快照，不再轮询 Binder.isRunning() 自行推断 */
+    private void applyState(MockState state) {
+        if (state == null) {
+            return;
+        }
+        lastRunning = state.running;
+        setStatus(state.compactText());
+        TextView detail = (TextView) findViewById(R.id.tvStatusDetail);
+        if (detail != null) {
+            detail.setText(state.detailText());
+            detail.setVisibility(state.running ? View.VISIBLE : View.GONE);
+        }
+        updateRunningDot();
+        if (!state.running && !pendingStart && !routePlanning) {
+            releaseBinder();
+        }
+    }
+
+    /** 页面回到前台时主动取一次快照（后台期间可能被通知栏停掉，listener 已解绑） */
+    private void syncStateFromBinder() {
+        if (binder != null) {
+            applyState(binder.getState());
+        }
+    }
+
+    private final Runnable heartBeat = new Runnable() {
+        @Override
+        public void run() {
+            // 运行中刷新地图上的当前位置蓝点（路线模拟时坐标在推进）
+            updateRunningDot();
+            ui.postDelayed(this, 1000);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // v1.9.0 授权门禁：未激活一律回到首屏激活页，防止从最近任务/外部入口绕过
+        if (!License.isActivated(this)) {
+            Intent lic = new Intent(this, LicenseActivity.class);
+            lic.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(lic);
+            finish();
+            return;
+        }
+        setContentView(R.layout.activity_main);
+
+        etLat = (EditText) findViewById(R.id.etLat);
+        etLng = (EditText) findViewById(R.id.etLng);
+        etAlt = (EditText) findViewById(R.id.etAlt);
+        etAcc = (EditText) findViewById(R.id.etAcc);
+        spCoord = (Spinner) findViewById(R.id.spCoord);
+        spDecimals = (Spinner) findViewById(R.id.spDecimals);
+        spRadius = (Spinner) findViewById(R.id.spRadius);
+        spInterval = (Spinner) findViewById(R.id.spInterval);
+        tvStatus = (TextView) findViewById(R.id.tvStatus);
+
+        setupSpinners();
+        restoreInput();
+        setupMainMap();
+        setupFavorites();
+        setupTabs();
+        setupDragHandle();
+        setupOfflinePack();
+        setupUpdate();
+        spCoord.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                updateCoordHint();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        ((Button) findViewById(R.id.btnStart)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                requestThenStart();
+            }
+        });
+        ((Button) findViewById(R.id.btnStop)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                stopMock();
+            }
+        });
+        ((Button) findViewById(R.id.btnPaste)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pasteCoordinate();
+            }
+        });
+        ((Button) findViewById(R.id.btnSave)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveCurrentPoint();
+            }
+        });
+        ((Button) findViewById(R.id.btnOverlay)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openOverlaySetting();
+            }
+        });
+        ((Button) findViewById(R.id.btnDev)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openDeveloperSettings();
+            }
+        });
+        ((Button) findViewById(R.id.btnMap)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openMapPicker();
+            }
+        });
+
+        // ---- 路线模拟 ----
+        tvRouteInfo = (TextView) findViewById(R.id.tvRouteInfo);
+        spRouteMode = (Spinner) findViewById(R.id.spRouteMode);
+        spRouteLoop = (Spinner) findViewById(R.id.spRouteLoop);
+        etSpeed = (EditText) findViewById(R.id.etSpeed);
+        cbSnapRoad = (CheckBox) findViewById(R.id.cbSnapRoad);
+        bind(spRouteMode, ROUTE_MODE_NAMES);
+        bind(spRouteLoop, new String[]{"循环（回到起点）", "往返（到头折返）", "单次（到终点停止）"});
+        etSpeed.setText(ROUTE_SPEED_DEFAULTS[0]);
+        spRouteMode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            private boolean first = true;
+
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (first) {
+                    first = false;
+                    return;
+                }
+                etSpeed.setText(ROUTE_SPEED_DEFAULTS[position]);
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        ((Button) findViewById(R.id.btnRoutePick)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openMap(MapActivity.MODE_ROUTE, REQ_ROUTE);
+            }
+        });
+        ((Button) findViewById(R.id.btnRouteStart)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                requestThenStartRoute();
+            }
+        });
+        ((Button) findViewById(R.id.btnRouteView)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openPreview();
+            }
+        });
+        updateRouteInfo();
+
+        // ---- 场景模板 / GPX 导入导出 / 首次引导 ----
+        bind((Spinner) findViewById(R.id.spScene), SCENES);
+        ((Spinner) findViewById(R.id.spScene)).setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                applyScene(position);
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        ((Button) findViewById(R.id.btnGpxExport)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                exportGpx();
+            }
+        });
+        ((Button) findViewById(R.id.btnGpxImport)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                importRouteFile();
+            }
+        });
+        ((TextView) findViewById(R.id.tvStatus)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                TextView detail = (TextView) findViewById(R.id.tvStatusDetail);
+                if (detail != null) {
+                    detail.setVisibility(detail.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                }
+            }
+        });
+        ((Button) findViewById(R.id.btnRouteFav)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveRouteFavorite();
+            }
+        });
+        EditText etServer = (EditText) findViewById(R.id.etRouteServer);
+        String savedServer = Prefs.loadRouteServer(this);
+        etServer.setText(savedServer == null ? "" : savedServer);
+        ((Button) findViewById(R.id.btnRouteServerApply)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                applyRouteServerSetting();
+            }
+        });
+        ((Button) findViewById(R.id.btnClearRouteCache)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                RouteCache.clear(routeCacheDir());
+                updateRouteCacheInfo();
+                setStatus("路线缓存已清空");
+            }
+        });
+        updateRouteCacheInfo();
+
+        showFirstRunGuideIfNeeded();
+
+        if (getIntent() != null && MockService.ACTION_STOP.equals(getIntent().getAction())) {
+            stopMock();
+        }
+    }
+
+    // ------------------------------------------------------------ 1.9.3 在线更新
+
+    private void setupUpdate() {
+        tvUpdate = (TextView) findViewById(R.id.tvUpdate);
+        if (tvUpdate != null) {
+            tvUpdate.setText("v" + UpdateManager.versionName(this) + " · 检查更新");
+            tvUpdate.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    checkUpdate(true);
+                }
+            });
+            tvUpdate.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View v) {
+                    editUpdateSource();
+                    return true;
+                }
+            });
+        }
+    }
+
+    /** manual=false 表示启动后的静默检查，失败不打扰用户 */
+    private void checkUpdate(final boolean manual) {
+        if (TextUtils.isEmpty(UpdateManager.source(this))) {
+            if (manual) {
+                editUpdateSource();
+            }
+            return;
+        }
+        if (manual) {
+            Toast.makeText(this, "正在检查更新…", Toast.LENGTH_SHORT).show();
+        }
+        UpdateManager.check(this, new UpdateManager.Listener() {
+            @Override
+            public void onDone(UpdateManager.Info info, String error) {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (error != null) {
+                    if (manual) {
+                        toastLong("检查失败：" + error);
+                    }
+                    return;
+                }
+                if (info == null) {
+                    if (manual) {
+                        Toast.makeText(MainActivity.this,
+                                "已是最新版本 v" + UpdateManager.versionName(MainActivity.this),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                    return;
+                }
+                if (!manual && TextUtils.equals(UpdateManager.skipVersion(MainActivity.this), info.versionName)) {
+                    return;
+                }
+                showUpdateDialog(info);
+            }
+
+            @Override
+            public void onProgress(int percent, long done, long total) {
+            }
+
+            @Override
+            public void onApkReady(File apk) {
+            }
+        });
+    }
+
+    private void showUpdateDialog(final UpdateManager.Info info) {
+        String notes = info.notes == null ? "" : info.notes.trim();
+        if (notes.length() > 600) {
+            notes = notes.substring(0, 600) + "…";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("当前版本：v").append(UpdateManager.versionName(this));
+        sb.append("\n最新版本：v").append(info.versionName);
+        if (!TextUtils.isEmpty(info.source)) {
+            sb.append("（").append(info.source).append("）");
+        }
+        if (info.size > 0) {
+            sb.append("\n安装包大小：").append(UpdateManager.formatSize(info.size));
+        }
+        if (!TextUtils.isEmpty(notes)) {
+            sb.append("\n\n更新内容：\n").append(notes);
+        }
+        dismissUpdateDialog();
+        updateDlg = new AlertDialog.Builder(this)
+                .setTitle("发现新版本")
+                .setMessage(sb.toString())
+                .setNegativeButton("以后再说", null)
+                .setPositiveButton("立即更新", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (TextUtils.equals(UpdateManager.skipVersion(MainActivity.this), info.versionName)) {
+                            UpdateManager.skipVersion(MainActivity.this, "");
+                        }
+                        startDownload(info);
+                    }
+                })
+                .setNeutralButton("跳过此版本", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        UpdateManager.skipVersion(MainActivity.this, info.versionName);
+                        toastShort("已跳过 v" + info.versionName + "，下个版本再提示");
+                    }
+                })
+                .show();
+    }
+
+    private void dismissUpdateDialog() {
+        if (updateDlg != null && updateDlg.isShowing()) {
+            try {
+                updateDlg.dismiss();
+            } catch (Throwable ignore) {
+            }
+        }
+        updateDlg = null;
+    }
+
+    private void startDownload(final UpdateManager.Info info) {
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("正在下载更新")
+                .setMessage("0%")
+                .setCancelable(false)
+                .setNegativeButton("取消下载", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        d.dismiss();
+                    }
+                })
+                .create();
+        dlg.show();
+
+        UpdateManager.download(this, info, new UpdateManager.Listener() {
+            @Override
+            public void onDone(UpdateManager.Info i, String error) {
+                try {
+                    dlg.dismiss();
+                } catch (Throwable ignore) {
+                }
+                if (error != null) {
+                    toastLong("下载或校验失败：" + error);
+                }
+            }
+
+            @Override
+            public void onProgress(int percent, long done, long total) {
+                if (!dlg.isShowing()) {
+                    return;
+                }
+                StringBuilder sb = new StringBuilder();
+                if (percent >= 0) {
+                    sb.append(percent).append("%");
+                } else {
+                    sb.append(UpdateManager.formatSize(done));
+                }
+                if (total > 0) {
+                    sb.append("  ").append(UpdateManager.formatSize(done))
+                            .append(" / ").append(UpdateManager.formatSize(total));
+                }
+                dlg.setMessage(sb.toString());
+            }
+
+            @Override
+            public void onApkReady(File apk) {
+                try {
+                    dlg.dismiss();
+                } catch (Throwable ignore) {
+                }
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (!UpdateManager.canInstall(MainActivity.this)) {
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("需要一次安装授权")
+                            .setMessage("系统要求先允许「定位模拟器」安装应用，才可以把新版本装上去。\n"
+                                    + "点「去授权」打开设置，找到本应用打开开关，回来再点检查更新即可。")
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("去授权", new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface d, int which) {
+                                    UpdateManager.openInstallPermission(MainActivity.this);
+                                }
+                            })
+                            .show();
+                    return;
+                }
+                UpdateManager.install(MainActivity.this, apk);
+            }
+        });
+    }
+
+    /** 长按版本行：设置更新源（owner/repo 走 GitHub Releases，URL 走自建清单） */
+    private void editUpdateSource() {
+        final EditText et = new EditText(this);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        et.setSingleLine(true);
+        et.setHint("owner/repo 或 https://…/update.json");
+        et.setText(UpdateManager.source(this));
+        new AlertDialog.Builder(this)
+                .setTitle("更新源")
+                .setMessage("填 GitHub 仓库（owner/repo）走 Releases 最新版，\n或填一个 update.json 的完整地址。")
+                .setView(et)
+                .setNegativeButton("取消", null)
+                .setNeutralButton("清空", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        UpdateManager.setSource(MainActivity.this, "");
+                        toastShort("已清空更新源，在线更新关闭");
+                    }
+                })
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        String s = et.getText().toString().trim();
+                        UpdateManager.setSource(MainActivity.this, s);
+                        if (TextUtils.isEmpty(s)) {
+                            toastShort("已清空更新源，在线更新关闭");
+                        } else {
+                            toastShort("更新源已保存，点「检查更新」试试");
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private void toastShort(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
+    private void toastLong(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 后台期间授权可能过期或被授权端停用，回到前台再验一次
+        if (!License.isActivated(this)) {
+            Intent lic = new Intent(this, LicenseActivity.class);
+            lic.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(lic);
+            finish();
+            return;
+        }
+        updateOverlayButtonVisible();
+        syncStateFromBinder();
+        ui.post(heartBeat);
+        // 从地图页收藏了位置 / 路线后回到主界面：刷新收藏计数与已打开的收藏弹窗
+        points.clear();
+        points.addAll(Prefs.loadPoints(this));
+        routes.clear();
+        routes.addAll(Prefs.loadRoutes(this));
+        updateFavEntry();
+        if (openPanel == 2) {
+            refreshFavList();
+        }
+        // 1.9.3：每次进前台最多静默检查一次（6 小时内不重复），且只在配置了更新源时进行
+        if (!updateCheckedThisRun) {
+            updateCheckedThisRun = true;
+            if (UpdateManager.dueForCheck(this) && !TextUtils.isEmpty(UpdateManager.source(this))) {
+                checkUpdate(false);
+            }
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        ui.removeCallbacks(heartBeat);
+    }
+
+    @Override
+    protected void onDestroy() {
+        releaseBinder();
+        if (webMap != null) {
+            webMap.loadUrl("about:blank");
+            webMap.destroy();
+            webMap = null;
+        }
+        super.onDestroy();
+    }
+
+    /** 解绑并清空 Binder 引用，避免服务被停掉后继续持有失效实例 */
+    private void releaseBinder() {
+        try {
+            if (binder != null) {
+                binder.setListener(null);
+            }
+            if (bound) {
+                unbindService(conn);
+            }
+        } catch (Throwable ignore) {
+            // 忽略
+        }
+        bound = false;
+        binder = null;
+    }
+
+    // ------------------------------------------------------------- 初始化
+
+    private void setupSpinners() {
+        String[] coords = {"GCJ-02（高德/腾讯）", "WGS84（GPS 原始）", "BD-09（百度）"};
+        String[] decimals = {"完整", "13 位", "12 位", "11 位", "10 位", "9 位", "8 位", "7 位", "6 位", "5 位", "4 位"};
+        String[] radius = {"不开启", "50 米", "100 米", "300 米", "500 米"};
+        String[] interval = {"100 ms", "150 ms", "250 ms", "350 ms", "450 ms", "1 s"};
+
+        bind(spCoord, coords);
+        bind(spDecimals, decimals);
+        bind(spRadius, radius);
+        bind(spInterval, interval);
+    }
+
+    private void bind(Spinner spinner, String[] data) {
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, data);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+    }
+
+    private void restoreInput() {
+        String[] last = Prefs.loadLastInput(this);
+        if (last != null) {
+            etLat.setText(last[0]);
+            etLng.setText(last[1]);
+            etAlt.setText(last[2]);
+            try {
+                int c = Integer.parseInt(last[3]);
+                if (c >= 0 && c < 3) {
+                    spCoord.setSelection(c);
+                }
+            } catch (Throwable ignore) {
+                // 忽略
+            }
+            return;
+        }
+        etLat.setText("39.9087");
+        etLng.setText("116.3975");
+        etAlt.setText("30");
+        etAcc.setText("1");
+        spCoord.setSelection(0);
+    }
+
+    // ------------------------------------------------------------- 收藏中心（1.9.2 → 2.0 面板化）
+
+    /** 载入收藏数据并把收藏中心布局绑定到底部「收藏夹」面板 */
+    private void setupFavorites() {
+        points.clear();
+        points.addAll(Prefs.loadPoints(this));
+        routes.clear();
+        routes.addAll(Prefs.loadRoutes(this));
+        bindFavViews();
+        updateFavEntry();
+    }
+
+    private void bindFavViews() {
+        View body = findViewById(R.id.panelFav);
+        lvFav = (ListView) body.findViewById(R.id.lvFav);
+        etFavSearch = (EditText) body.findViewById(R.id.etFavSearch);
+        btnFavTabPoints = (Button) body.findViewById(R.id.btnFavTabPoints);
+        btnFavTabRoutes = (Button) body.findViewById(R.id.btnFavTabRoutes);
+        // 需求：去掉「路线收藏」页签（数据保留，仅 UI 移除；位置收藏占满整行）
+        btnFavTabRoutes.setVisibility(View.GONE);
+        tvFavHint = (TextView) body.findViewById(R.id.tvFavHint);
+
+        favAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, favVisible) {
+            @Override
+            public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setPadding(6, 14, 6, 14);
+                TextView title = new TextView(MainActivity.this);
+                title.setTextColor(0xFF1F2937);
+                title.setTextSize(15);
+                TextView sub = new TextView(MainActivity.this);
+                sub.setTextColor(0xFF9CA3AF);
+                sub.setTextSize(11);
+                sub.setPadding(0, 2, 0, 0);
+                String rec = getItem(position);
+                title.setText(favName(rec) == null ? "" : favName(rec));
+                sub.setText(favSub(rec) == null ? "" : favSub(rec));
+                row.addView(title);
+                row.addView(sub);
+                return row;
+            }
+        };
+        lvFav.setAdapter(favAdapter);
+
+        btnFavTabPoints.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                favTab = FAV_TAB_POINTS;
+                refreshFavList();
+            }
+        });
+        btnFavTabRoutes.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                favTab = FAV_TAB_ROUTES;
+                refreshFavList();
+            }
+        });
+        etFavSearch.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                filtered = s == null ? "" : s.toString().trim();
+                refreshFavList();
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
+        });
+        lvFav.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position < 0 || position >= favVisible.size()) {
+                    return;
+                }
+                String rec = favVisible.get(position);
+                if (favTab == FAV_TAB_POINTS) {
+                    loadPointRecord(rec);
+                } else {
+                    loadRouteRecord(rec);
+                }
+                // 载入后回到参数页，直接看到坐标
+                openPanel = 0;
+                applyPanel();
+            }
+        });
+        lvFav.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position < 0 || position >= favVisible.size()) {
+                    return true;
+                }
+                showFavActions(favVisible.get(position));
+                return true;
+            }
+        });
+
+        favTab = FAV_TAB_POINTS;
+        filtered = "";
+        refreshFavList();
+    }
+
+    /** 收藏夹入口：切到底部「收藏夹」面板 */
+    private void openFavorites() {
+        togglePanel(2);
+    }
+
+    /** 收藏列表刷新：按当前页签与搜索词过滤，同时更新页签高亮与提示文案 */
+    private void refreshFavList() {
+        if (favAdapter == null) {
+            return;
+        }
+        List<String> src = favTab == FAV_TAB_POINTS ? points : routes;
+        favVisible.clear();
+        String f = filtered == null ? "" : filtered.toLowerCase(java.util.Locale.US);
+        for (String rec : src) {
+            if (f.isEmpty() || rec.toLowerCase(java.util.Locale.US).contains(f)) {
+                favVisible.add(rec);
+            }
+        }
+        favAdapter.notifyDataSetChanged();
+        if (btnFavTabPoints != null && btnFavTabRoutes != null) {
+            boolean onPoints = favTab == FAV_TAB_POINTS;
+            btnFavTabPoints.setBackgroundResource(onPoints ? R.drawable.bg_btn_primary : R.drawable.bg_btn_secondary);
+            btnFavTabPoints.setTextColor(onPoints ? 0xFFFFFFFF : 0xFF1565C0);
+            btnFavTabRoutes.setBackgroundResource(onPoints ? R.drawable.bg_btn_secondary : R.drawable.bg_btn_primary);
+            btnFavTabRoutes.setTextColor(onPoints ? 0xFF1565C0 : 0xFFFFFFFF);
+            btnFavTabPoints.setText("位置收藏 " + points.size());
+            btnFavTabRoutes.setText("路线收藏 " + routes.size());
+        }
+        if (tvFavHint != null) {
+            if (favVisible.isEmpty()) {
+                tvFavHint.setText(favTab == FAV_TAB_POINTS
+                        ? "还没有位置收藏：在地图页点「收藏」或主界面点「存点」"
+                        : "还没有路线收藏：选好路线后点「收藏这条路线」");
+            } else {
+                tvFavHint.setText("点击载入 · 长按改备注 / 删除");
+            }
+        }
+    }
+
+    private String favName(String rec) {
+        if (rec == null) {
+            return "";
+        }
+        int cut = rec.indexOf('|');
+        return cut > 0 ? rec.substring(0, cut) : rec;
+    }
+
+    /** 列表第二行：位置显示坐标，路线显示模式/点数/速度 */
+    private String favSub(String rec) {
+        if (rec == null) {
+            return "";
+        }
+        String[] p = rec.split("\\|", -1);
+        if (favTab == FAV_TAB_POINTS) {
+            if (p.length >= 5) {
+                String[] crs = {"GCJ-02", "WGS84", "BD-09"};
+                int ci = (int) parseDouble(p[4], 0);
+                return p[2] + ", " + p[1] + "  ·  " + crs[Math.max(0, Math.min(2, ci))];
+            }
+            return "";
+        }
+        if (p.length < 7) {
+            return "";
+        }
+        int mode = (int) parseDouble(p[1], 0);
+        int count = p[6].isEmpty() ? 0 : p[6].split(";").length;
+        return ROUTE_MODE_NAMES[Math.max(0, Math.min(2, mode))] + "  ·  " + count + " 个点  ·  "
+                + p[2] + " km/h  ·  " + ((int) parseDouble(p[4], 0) == 1 ? "沿道路" : "直线");
+    }
+
+    /** 位置记录 → 主界面输入框 */
+    private void loadPointRecord(String rec) {
+        String[] p = rec.split("\\|");
+        if (p.length < 5) {
+            return;
+        }
+        etLng.setText(p[1]);
+        etLat.setText(p[2]);
+        etAlt.setText(p[3]);
+        try {
+            int c = Integer.parseInt(p[4]);
+            if (c >= 0 && c < 3) {
+                spCoord.setSelection(c);
+            }
+        } catch (Throwable ignore) {
+            // 忽略
+        }
+        updateCoordHint();
+        setStatus("已载入位置：" + p[0]);
+    }
+
+    /** 路线记录 → 主界面路线参数（name|mode|speed|loop|snap|crs|pts） */
+    private void loadRouteRecord(String rec) {
+        String[] p = rec.split("\\|", -1);
+        if (p.length < 7) {
+            return;
+        }
+        routePoints.clear();
+        String[] pts = p[6].split(";");
+        for (String s : pts) {
+            String[] ll = s.split(",");
+            if (ll.length >= 2) {
+                routePoints.add(new double[]{parseDouble(ll[0], 0), parseDouble(ll[1], 0)});
+            }
+        }
+        routeGcj = !"wgs".equals(p[5]);
+        spRouteMode.setSelection(Math.max(0, Math.min(2, (int) parseDouble(p[1], 0))));
+        etSpeed.setText(p[2]);
+        spRouteLoop.setSelection(Math.max(0, Math.min(2, (int) parseDouble(p[3], 0))));
+        cbSnapRoad.setChecked((int) parseDouble(p[4], 0) == 1);
+        updateRouteInfo();
+        setStatus("已载入路线：" + p[0] + "（" + routePoints.size() + " 个点）");
+    }
+
+    /** 长按收藏项：改备注 / 删除 */
+    private void showFavActions(final String record) {
+        final String name = favName(record);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(name)
+                .setItems(new String[]{"修改备注", "删除此收藏"}, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            renameFav(record);
+                        } else {
+                            new android.app.AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("确认删除")
+                                    .setMessage("确定删除「" + name + "」？此操作不可撤销。")
+                                    .setPositiveButton("删除", new android.content.DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(android.content.DialogInterface d, int w) {
+                                            List<String> src = favTab == FAV_TAB_POINTS ? points : routes;
+                                            if (src.remove(record)) {
+                                                persistFavs();
+                                                refreshFavList();
+                                                setStatus("已删除 " + name);
+                                            }
+                                        }
+                                    })
+                                    .setNegativeButton("取消", null)
+                                    .show();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 修改备注：只替换第一段名称，坐标/路线数据原样保留 */
+    private void renameFav(final String record) {
+        final String oldName = favName(record);
+        final LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(60, 30, 60, 0);
+        final EditText input = new EditText(this);
+        input.setHint("备注，如：公司楼下 / 家 / 上班路线");
+        input.setText(oldName);
+        input.setSingleLine(true);
+        input.setSelection(input.getText().length());
+        wrap.addView(input);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("修改备注")
+                .setView(wrap)
+                .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        String name = input.getText().toString().replace('|', ' ').trim();
+                        if (name.length() == 0) {
+                            name = oldName;
+                        }
+                        List<String> src = favTab == FAV_TAB_POINTS ? points : routes;
+                        int idx = src.indexOf(record);
+                        if (idx >= 0) {
+                            int cut = record.indexOf('|');
+                            String tail = cut >= 0 ? record.substring(cut) : "";
+                            src.set(idx, name + tail);
+                            persistFavs();
+                            refreshFavList();
+                            setStatus("已改备注：" + name);
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void persistFavs() {
+        if (favTab == FAV_TAB_POINTS) {
+            Prefs.savePoints(this, points);
+        } else {
+            Prefs.saveRoutes(this, routes);
+        }
+        updateFavEntry();
+    }
+
+    /** 收藏当前路线：name|mode|speed|loop|snap|crs|pts */
+    private void saveRouteFavorite() {
+        if (routePoints.size() < 2) {
+            setStatus("请先在地图上点至少 2 个途经点");
+            return;
+        }
+        final double[] a = routePoints.get(0);
+        final double[] b = routePoints.get(routePoints.size() - 1);
+        final String def = "路线 " + (routes.size() + 1) + " · "
+                + String.format(java.util.Locale.US, "%.3f,%.3f→%.3f,%.3f", a[0], a[1], b[0], b[1]);
+        final LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(60, 30, 60, 0);
+        final EditText input = new EditText(this);
+        input.setHint("路线备注，如：上班路线");
+        input.setText(def);
+        input.setSingleLine(true);
+        input.setSelection(input.getText().length());
+        wrap.addView(input);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("收藏这条路线")
+                .setView(wrap)
+                .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        String name = input.getText().toString().replace('|', ' ').trim();
+                        if (name.length() == 0) {
+                            name = def;
+                        }
+                        StringBuilder pts = new StringBuilder();
+                        for (int i = 0; i < routePoints.size(); i++) {
+                            if (i > 0) {
+                                pts.append(';');
+                            }
+                            pts.append(String.format(java.util.Locale.US, "%.7f,%.7f",
+                                    routePoints.get(i)[0], routePoints.get(i)[1]));
+                        }
+                        String speed = etSpeed.getText().toString();
+                        if (speed.length() == 0) {
+                            speed = "40";
+                        }
+                        String rec = name + "|" + spRouteMode.getSelectedItemPosition() + "|" + speed
+                                + "|" + spRouteLoop.getSelectedItemPosition() + "|" + (cbSnapRoad.isChecked() ? 1 : 0)
+                                + "|" + (routeGcj ? "gcj" : "wgs") + "|" + pts;
+                        routes.add(rec);
+                        Prefs.saveRoutes(MainActivity.this, routes);
+                        updateFavEntry();
+                        setStatus("已收藏路线：" + name);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void refreshVisiblePoints() {
+        if (openPanel == 2) {
+            refreshFavList();
+        }
+    }
+
+    private int indexOfRecord(String record) {
+        return points.indexOf(record);
+    }
+
+    private void updateOverlayButtonVisible() {
+        Button overlay = (Button) findViewById(R.id.btnOverlay);
+        boolean can = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
+        overlay.setText(can ? "悬浮窗已授权" : "悬浮窗权限");
+    }
+
+    // ------------------------------------------------------------- 启停
+
+    private void requestThenStart() {
+        if (!readInputs()) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            pendingStart = true;
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_PERM);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_PERM + 1);
+        }
+        startServiceAndBind();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERM) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (pendingStart && granted) {
+                pendingStart = false;
+                startServiceAndBind();
+            } else {
+                pendingStart = false;
+                pendingRouteStart = false;
+                setStatus("需要定位权限才能注册测试 Provider");
+            }
+        }
+    }
+
+    private void startServiceAndBind() {
+        if (binder == null || !binder.isRunning()) {
+            // 开始模拟前记下真实位置：运行中系统只给假坐标，地图页「实际位置」靠它回放
+            RealLocation.rememberLastKnown(this);
+        }
+        Intent intent = new Intent(this, MockService.class);
+        if (Build.VERSION.SDK_INT >= 26) {
+            startForegroundService(intent);
+        } else {
+            startService(intent);
+        }
+        if (!bound) {
+            // 首次进入还没连上服务，连上后由 onServiceConnected 触发启动
+            pendingStart = true;
+            bindService(intent, conn, Context.BIND_AUTO_CREATE);
+        } else if (pendingRouteStart) {
+            pendingRouteStart = false;
+            doStartRoute();
+        } else {
+            doStart();
+        }
+    }
+
+    // ------------------------------------------------------------- 路线模拟
+
+    private void requestThenStartRoute() {
+        if (routePoints.size() < 2) {
+            setStatus("请先在地图上依次点至少 2 个途经点");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            pendingStart = true;
+            pendingRouteStart = true;
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_PERM);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_PERM + 1);
+        }
+        pendingRouteStart = true;
+        startServiceAndBind();
+    }
+
+    private void doStartRoute() {
+        if (binder == null) {
+            setStatus("服务未连接，请重试");
+            return;
+        }
+        int mode = spRouteMode.getSelectedItemPosition();
+        String modeName = ROUTE_MODE_NAMES[Math.max(0, Math.min(ROUTE_MODE_NAMES.length - 1, mode))];
+        if (cbSnapRoad.isChecked()) {
+            planWithOsrm(mode, modeName);
+            return;
+        }
+        double[][] wgs = routePointsWgs84();
+        setPreview(wgs[0], wgs[1], modeName + "·直线");
+        applyRoute(wgs[0], wgs[1], modeName);
+    }
+
+    /** 记住最近一条路线（WGS84），供「查看已规划路线」随时打开 */
+    private void setPreview(double[] lats, double[] lngs, String label) {
+        previewLats = lats;
+        previewLngs = lngs;
+        previewLabel = label;
+        Button b = (Button) findViewById(R.id.btnRouteView);
+        if (b != null) {
+            b.setVisibility(View.VISIBLE);
+            b.setText("查看路线：" + label);
+        }
+    }
+
+    private void openPreview() {
+        if (previewLats == null || previewLats.length < 2) {
+            setStatus("还没有可查看的路线");
+            return;
+        }
+        openMap(MapActivity.MODE_PREVIEW, 0, previewLats, previewLngs, previewLabel);
+    }
+
+    /** 途经点（GCJ-02 或 WGS84，见 routeGcj）→ WGS84 */
+    private double[][] routePointsWgs84() {
+        int n = routePoints.size();
+        double[] lats = new double[n];
+        double[] lngs = new double[n];
+        for (int i = 0; i < n; i++) {
+            double[] p = routePoints.get(i);
+            double[] w = routeGcj ? Coord.toWgs84(p[0], p[1], Coord.GCJ02) : p;
+            lats[i] = w[0];
+            lngs[i] = w[1];
+        }
+        return new double[][]{lats, lngs};
+    }
+
+    /** 途经点 → WGS84 经纬度（OSRM 用 lng,lat 顺序） */
+    private double[] routePointWgs84(double[] p) {
+        return routeGcj ? Coord.toWgs84(p[0], p[1], Coord.GCJ02) : p;
+    }
+
+    private void applyRoute(double[] lats, double[] lngs, String modeName) {
+        if (binder == null) {
+            setStatus("服务未连接，请重新点「开始路线模拟」");
+            lastRunning = false;
+            return;
+        }
+        float alt = (float) parseDouble(etAlt.getText().toString(), 30);
+        float acc = (float) parseDouble(etAcc.getText().toString(), 1);
+        double speed = parseDouble(etSpeed.getText().toString(), 40);
+        if (speed <= 0) {
+            speed = 40;
+        }
+        Spinner sc = (Spinner) findViewById(R.id.spScene);
+        int scene = sc == null ? 0 : sc.getSelectedItemPosition();
+        binder.setKinematics(SCENE_PARAMS[Math.max(0, Math.min(SCENE_PARAMS.length - 1, scene))][2] == 1);
+        boolean ok = binder.startRoute(
+                lats, lngs, alt, acc,
+                decimalsValues[spDecimals.getSelectedItemPosition()],
+                radiusValues[spRadius.getSelectedItemPosition()],
+                intervalValues[spInterval.getSelectedItemPosition()],
+                spRouteLoop.getSelectedItemPosition(),
+                speed, modeName);
+        if (ok) {
+            lastRunning = true;
+        } else {
+            lastRunning = false;
+        }
+    }
+
+    /** 沿道路规划：通过可替换的 RouteProvider 完成，失败时回退直线连点 */
+    private void planWithOsrm(final int mode, final String modeName) {
+        setStatus("正在沿道路规划（" + modeName + "）…");
+        routePlanning = true;
+        final double[][] wgs = routePointsWgs84();
+        final String server = currentRouteServer();
+        final OsrmRouteProvider real = new OsrmRouteProvider(server);
+        final CachedRouteProvider provider = new CachedRouteProvider(
+                routeCacheDir(), real, real.getBase());
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final RouteProvider.RouteResult result = provider.plan(mode, wgs[0], wgs[1]);
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        routePlanning = false;
+                        String detail;
+                        if (result.ok()) {
+                            boolean hit = "cache".equals(result.source);
+                            String label = modeName + (hit ? "·沿道路（缓存）" : "·沿道路");
+                            setPreview(result.lats, result.lngs, label);
+                            applyRoute(result.lats, result.lngs, label);
+                            detail = (hit ? "缓存命中的" : "已沿道路规划出的")
+                                    + result.lats.length + " 个折点路线";
+                            updateRouteCacheInfo();
+                        } else {
+                            setPreview(wgs[0], wgs[1], modeName + "·直线");
+                            applyRoute(wgs[0], wgs[1], modeName + "·直线");
+                            detail = "沿道路规划失败（" + provider.name() + "），已按直线连点："
+                                    + result.error;
+                        }
+                        // 1.9.2：开始路线模拟后不再自动跳到地图预览，直接留在主界面
+                        setStatus((lastRunning ? "已开始路线模拟：" : "") + detail);
+                    }
+                });
+            }
+        }, "route-planner").start();
+    }
+
+    private File routeCacheDir() {
+        File d = new File(getFilesDir(), "routecache");
+        if (!d.exists()) {
+            d.mkdirs();
+        }
+        return d;
+    }
+
+    private String currentRouteServer() {
+        String custom = Prefs.loadRouteServer(this);
+        return custom == null ? OsrmRouteProvider.DEFAULT_BASE : custom;
+    }
+
+    private void updateRouteCacheInfo() {
+        TextView tv = (TextView) findViewById(R.id.tvRouteCache);
+        if (tv == null) {
+            return;
+        }
+        File dir = routeCacheDir();
+        tv.setText(String.format(java.util.Locale.US, "路线缓存：%d 条 · %.1f MB",
+                RouteCache.count(dir), RouteCache.sizeBytes(dir) / (1024.0 * 1024.0)));
+    }
+
+    private void applyRouteServerSetting() {
+        EditText et = (EditText) findViewById(R.id.etRouteServer);
+        if (et == null) {
+            return;
+        }
+        String url = et.getText().toString().trim();
+        if (!url.isEmpty() && !url.startsWith("http://") && !url.startsWith("https://")) {
+            setStatus("服务器地址需以 http:// 或 https:// 开头");
+            return;
+        }
+        Prefs.saveRouteServer(this, url);
+        setStatus(url.isEmpty() ? "已恢复默认 OSRM 公共服务" : "路由服务器已设为：" + url);
+    }
+
+    private void updateRouteInfo() {
+        if (tvRouteInfo == null) {
+            return;
+        }
+        if (routePoints.size() == 0) {
+            tvRouteInfo.setText("路线：未设置（点上面按钮去地图选点）");
+            return;
+        }
+        double dist = 0;
+        for (int i = 1; i < routePoints.size(); i++) {
+            dist += MapActivity.distanceMeters(routePoints.get(i - 1)[0], routePoints.get(i - 1)[1],
+                    routePoints.get(i)[0], routePoints.get(i)[1]);
+        }
+        tvRouteInfo.setText(String.format(java.util.Locale.US, "路线：已选 %d 个点 · 直线约 %.1f km",
+                routePoints.size(), dist / 1000.0));
+    }
+
+    private void doStart() {
+        if (binder == null) {
+            setStatus("服务未连接，请重试");
+            return;
+        }
+        double lat = parseDouble(etLat.getText().toString(), 39.9087);
+        double lng = parseDouble(etLng.getText().toString(), 116.3975);
+        float alt = (float) parseDouble(etAlt.getText().toString(), 30);
+        float acc = (float) parseDouble(etAcc.getText().toString(), 1);
+
+        int coordPos = spCoord.getSelectedItemPosition();
+        int coordType = toCoordType(coordPos);
+        double[] wgs = Coord.toWgs84(lat, lng, coordType);
+
+        boolean ok = binder.startMock(
+                wgs[0], wgs[1], alt, acc,
+                decimalsValues[spDecimals.getSelectedItemPosition()],
+                radiusValues[spRadius.getSelectedItemPosition()],
+                intervalValues[spInterval.getSelectedItemPosition()],
+                coordType);
+
+        if (ok) {
+            lastRunning = true;
+            setStatus("运行中 · 注入坐标 "
+                    + String.format(java.util.Locale.US, "%.6f, %.6f", wgs[0], wgs[1]));
+        } else {
+            lastRunning = false;
+        }
+    }
+
+    /** Spinner 顺序（GCJ-02 / WGS84 / BD-09）映射到 Coord 常量 */
+    private static int toCoordType(int spinnerPosition) {
+        if (spinnerPosition == 0) {
+            return Coord.GCJ02;
+        }
+        if (spinnerPosition == 2) {
+            return Coord.BD09;
+        }
+        return Coord.WGS84;
+    }
+
+    private void stopMock() {
+        MockService.LocalBinder b = binder;
+        if (b != null) {
+            b.stopMock();
+            lastRunning = false;
+            releaseBinder();
+            setStatus("已停止");
+        } else {
+            Intent intent = new Intent(this, MockService.class);
+            intent.setAction(MockService.ACTION_STOP);
+            startService(intent);
+            setStatus("已请求停止");
+        }
+    }
+
+    // ------------------------------------------------------------- 输入与收藏
+
+    private boolean readInputs() {
+        double lat = parseDouble(etLat.getText().toString(), Double.NaN);
+        double lng = parseDouble(etLng.getText().toString(), Double.NaN);
+        if (Double.isNaN(lat) || Double.isNaN(lng)) {
+            setStatus("请填写有效的纬度/经度");
+            return false;
+        }
+        if (Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+            setStatus("纬度需在 -90~90，经度需在 -180~180");
+            return false;
+        }
+        Prefs.saveLastInput(this, etLat.getText().toString(), etLng.getText().toString(),
+                etAlt.getText().toString(), spCoord.getSelectedItemPosition());
+        return true;
+    }
+
+    private void saveCurrentPoint() {
+        if (!readInputs()) {
+            return;
+        }
+        String name = "点 " + (points.size() + 1) + " · " + etLat.getText().toString() + "," + etLng.getText().toString();
+        String record = name + "|" + etLng.getText().toString() + "|" + etLat.getText().toString()
+                + "|" + etAlt.getText().toString() + "|" + spCoord.getSelectedItemPosition();
+        points.add(record);
+        Prefs.savePoints(this, points);
+        refreshVisiblePoints();
+        updateFavEntry();
+        setStatus("已收藏：" + name);
+    }
+
+    private void updateFavEntry() {
+        TextView tab = (TextView) findViewById(R.id.tvTabFav);
+        if (tab != null) {
+            // 只统计位置收藏（路线收藏页签已隐藏，数据保留）
+            tab.setText(points.size() == 0 ? "收藏夹" : "收藏夹 " + points.size());
+        }
+    }
+
+    private void pasteCoordinate() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) {
+                setStatus("剪贴板为空");
+                return;
+            }
+            String text = String.valueOf(clip.getItemAt(0).coerceToText(this));
+            Matcher m = Pattern.compile("-?\\d{1,3}(?:\\.\\d+)?").matcher(text);
+            List<Double> found = new ArrayList<>();
+            while (m.find() && found.size() < 2) {
+                found.add(Double.parseDouble(m.group()));
+            }
+            if (found.size() < 2) {
+                setStatus("没识别到两个坐标数字");
+                return;
+            }
+            double a = found.get(0);
+            double b = found.get(1);
+            double lat;
+            double lng;
+            if (Math.abs(a) > 90 && Math.abs(b) <= 90) {
+                lng = a;
+                lat = b;
+            } else if (Math.abs(b) > 90 && Math.abs(a) <= 90) {
+                lat = a;
+                lng = b;
+            } else {
+                lat = a;
+                lng = b;
+            }
+            etLat.setText(String.valueOf(lat));
+            etLng.setText(String.valueOf(lng));
+            setStatus("已粘贴：" + lat + ", " + lng);
+        } catch (Throwable t) {
+            setStatus("粘贴失败：" + t.getClass().getSimpleName());
+        }
+    }
+
+    // ------------------------------------------------------------- 地图选址
+
+    /** 地图页用的是高德瓦片（GCJ-02），返回的坐标直接按 GCJ-02 解释 */
+    private void openMapPicker() {
+        openMap(MapActivity.MODE_PICK, REQ_MAP);
+    }
+
+    /** 以当前输入坐标为地图中心打开地图页（pick=选单点，route=选途经点，preview=看已规划路线） */
+    private void openMap(String mode, int requestCode) {
+        openMap(mode, requestCode, null, null, null);
+    }
+
+    private void openMap(String mode, int requestCode, double[] pathLats, double[] pathLngs, String label) {
+        double lat = parseDouble(etLat.getText().toString(), 39.9087);
+        double lng = parseDouble(etLng.getText().toString(), 116.3975);
+        // 先统一成 WGS84，再按地图图层在该位置的坐标系换算成显示坐标（高德=GCJ-02，全球图层=WGS84）
+        int coordType = toCoordType(spCoord.getSelectedItemPosition());
+        double[] wgs = Coord.toWgs84(lat, lng, coordType);
+        double[] show = MapActivity.layerIsGcjAt(this, wgs[0], wgs[1]) ? Coord.fromWgs84(wgs[0], wgs[1], Coord.GCJ02) : wgs;
+        lat = show[0];
+        lng = show[1];
+        Intent intent = new Intent(this, MapActivity.class);
+        intent.putExtra(MapActivity.EXTRA_MODE, mode);
+        intent.putExtra("lat", lat);
+        intent.putExtra("lng", lng);
+        if (pathLats != null && pathLngs != null) {
+            intent.putExtra("pathLats", pathLats);
+            intent.putExtra("pathLngs", pathLngs);
+            intent.putExtra("label", label);
+        }
+        if (requestCode == 0) {
+            startActivity(intent);
+        } else {
+            startActivityForResult(intent, requestCode);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_IMPORT_GPX) {
+            if (resultCode == RESULT_OK && data != null) {
+                handleImportResult(data);
+            }
+            return;
+        }
+        if (requestCode == REQ_ROUTE) {
+            if (resultCode != RESULT_OK || data == null) {
+                return;
+            }
+            double[] lats = data.getDoubleArrayExtra("lats");
+            double[] lngs = data.getDoubleArrayExtra("lngs");
+            if (lats == null || lngs == null || lats.length < 2) {
+                return;
+            }
+            routePoints.clear();
+            for (int i = 0; i < lats.length; i++) {
+                routePoints.add(new double[]{lats[i], lngs[i]});
+            }
+            routeGcj = "gcj".equals(data.getStringExtra("crs"));
+            updateRouteInfo();
+            setStatus("已选取路线：" + lats.length + " 个途经点（" + (routeGcj ? "GCJ-02" : "WGS84") + "），点「开始路线模拟」即可");
+            return;
+        }
+        if (requestCode != REQ_MAP || resultCode != RESULT_OK || data == null) {
+            return;
+        }
+        double lat = data.getDoubleExtra("lat", Double.NaN);
+        double lng = data.getDoubleExtra("lng", Double.NaN);
+        if (Double.isNaN(lat) || Double.isNaN(lng)) {
+            return;
+        }
+        boolean gcj = "gcj".equals(data.getStringExtra("crs"));
+        etLat.setText(String.format(java.util.Locale.US, "%.6f", lat));
+        etLng.setText(String.format(java.util.Locale.US, "%.6f", lng));
+        // 输入坐标系对齐地图图层的坐标系（高德=GCJ-02，Esri/OSM=WGS84）
+        spCoord.setSelection(gcj ? 0 : 1);
+
+        if (lastRunning && binder != null) {
+            // 运行中从地图改点：直接热更新注入坐标
+            doStart();
+        } else {
+            setStatus("已从地图选取：" + String.format(java.util.Locale.US, "%.6f, %.6f（%s）", lat, lng, gcj ? "GCJ-02" : "WGS84"));
+        }
+    }
+
+    private void openOverlaySetting() {
+        if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) {
+            setStatus("悬浮窗权限已具备");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Throwable t) {
+            Toast.makeText(this, "无法打开悬浮窗设置", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openDeveloperSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+        } catch (Throwable t) {
+            try {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            } catch (Throwable ignore) {
+                Toast.makeText(this, "请手动进入开发者选项", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- 场景模板 / 文件 / 引导
+
+    private void applyScene(int index) {
+        applySceneSilently(index);
+    }
+
+    /** 应用场景模板：速度/循环预设 + 运动学开关；提示写在专属区域，不占用运行状态栏 */
+    private void applySceneSilently(int index) {
+        int i = Math.max(0, Math.min(SCENE_PARAMS.length - 1, index));
+        etSpeed.setText(String.valueOf(SCENE_PARAMS[i][0]));
+        spRouteLoop.setSelection(SCENE_PARAMS[i][1]);
+        MockService.LocalBinder b = binder;
+        if (b != null) {
+            b.setKinematics(SCENE_PARAMS[i][2] == 1);
+        }
+        TextView hint = (TextView) findViewById(R.id.tvSceneHint);
+        if (hint != null) {
+            String[] notes = {
+                    "标准：匀速推进，不模拟加减速",
+                    "城市驾驶：起步 3 秒加速 + 转弯减速（32 km/h）",
+                    "日常步行：单次到终点自动停止（5 km/h）",
+                    "骑行：往返 + 起步加速 / 转弯减速（15 km/h）"
+            };
+            hint.setText(notes[i]);
+        }
+    }
+
+    private void updateCoordHint() {
+        TextView hint = (TextView) findViewById(R.id.tvCoordHint);
+        if (hint == null) {
+            return;
+        }
+        int crs = toCoordType(spCoord.getSelectedItemPosition());
+        hint.setText("当前注入：" + Coord.crsName(crs) + " → WGS84"
+                + (crs == Coord.WGS84 ? "（无需换算）" : ""));
+    }
+
+    private void showFirstRunGuideIfNeeded() {
+        if (Prefs.getInt(this, "guide_v17", 0) == 1) {
+            return;
+        }
+        Prefs.saveInt(this, "guide_v17", 1);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("首次使用：三步配置")
+                .setMessage("1）开发者选项 → 选择模拟位置信息应用 → 选中「定位模拟器」（必须）。\n"
+                        + "2）点「开始模拟」时授予定位与通知权限。\n"
+                        + "3）需要悬浮窗时点「悬浮窗权限」授权。\n\n"
+                        + "仅供开发调试与个人测试，请勿用于打卡作弊或违反平台规则的用途。")
+                .setPositiveButton("去设置开发者选项", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        openDeveloperSettings();
+                    }
+                })
+                .setNegativeButton("知道了", null)
+                .show();
+    }
+
+    private void exportGpx() {
+        if (routePoints.size() < 2) {
+            setStatus("请先选至少 2 个途经点，再导出 GPX");
+            return;
+        }
+        double[][] wgs = routePointsWgs84();
+        String content = GpxRoute.toGpx(wgs[0], wgs[1], "rea-mockloc-route");
+        try {
+            java.io.File dir = new java.io.File(android.os.Environment.getExternalStorageDirectory(), "Download");
+            java.io.File out = new java.io.File(dir, "rea-mockloc-route.gpx");
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
+            fos.write(content.getBytes("UTF-8"));
+            fos.close();
+            setStatus("已导出：" + out.getAbsolutePath());
+        } catch (Throwable t) {
+            setStatus("导出失败：" + t.getClass().getSimpleName());
+        }
+    }
+
+    private void importRouteFile() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.setType("*/*");
+            startActivityForResult(intent, REQ_IMPORT_GPX);
+        } catch (Throwable t) {
+            setStatus("无法打开文件选择器");
+        }
+    }
+
+    private void handleImportResult(Intent data) {
+        try {
+            android.net.Uri uri = data.getData();
+            if (uri == null) {
+                return;
+            }
+            InputStream in = getContentResolver().openInputStream(uri);
+            String text = GpxRoute.readAll(in);
+            List<GpxRoute.Point> ps = GpxRoute.parse(text);
+            if (ps.size() < 2) {
+                setStatus("文件中没有解析到至少 2 个有效轨迹点");
+                return;
+            }
+            routePoints.clear();
+            for (GpxRoute.Point p : ps) {
+                routePoints.add(new double[]{p.lat, p.lng});
+            }
+            routeGcj = false; // GPX/KML 按 WGS84 处理
+            updateRouteInfo();
+            setStatus("已导入 " + ps.size() + " 个轨迹点（WGS84），可开始路线模拟");
+        } catch (Throwable t) {
+            setStatus("导入失败：" + t.getClass().getSimpleName());
+        }
+    }
+
+    // ------------------------------------------------------------- 2.0 地图主屏
+
+    /** 初始化整屏地图（复用 map.html / TileCache，home 模式：点地图或拖蓝点选注入位置） */
+    private void setupMainMap() {
+        webMap = (WebView) findViewById(R.id.webMainMap);
+        tvMapStatus = (TextView) findViewById(R.id.tvMapStatus);
+        tvScale = (TextView) findViewById(R.id.tvScale);
+        WebSettings s = webMap.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
+        s.setDisplayZoomControls(false);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setUserAgentString(TileCache.UA);
+        webMap.addJavascriptInterface(new MainMapBridge(), "Android");
+        webMap.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (mapReady) {
+                    return;
+                }
+                mapReady = true;
+                double lat = parseDouble(etLat.getText().toString(), 39.9087);
+                double lng = parseDouble(etLng.getText().toString(), 116.3975);
+                int type = toCoordType(spCoord.getSelectedItemPosition());
+                double[] w = Coord.toWgs84(lat, lng, type);
+                mapGcj = MapActivity.layerIsGcjAt(MainActivity.this, w[0], w[1]);
+                double[] d = mapGcj ? Coord.fromWgs84(w[0], w[1], Coord.GCJ02) : w;
+                int layer = Prefs.getInt(MainActivity.this, Prefs.KEY_MAP_LAYER, 0);
+                view.loadUrl(String.format(java.util.Locale.US, "javascript:init(%.6f,%.6f,'home',%d,%s,%s)",
+                        d[0], d[1], layer,
+                        MapActivity.jsString(MapActivity.layerSpecJson()),
+                        MapActivity.jsString(Geo.polygonsJson())));
+            }
+
+            /** 所有瓦片请求走本地缓存层（APK 内置离线包 → 文件缓存 → 联网） */
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (request == null || request.getUrl() == null) {
+                    return null;
+                }
+                String u = request.getUrl().toString();
+                if (!(u.startsWith("https://") || u.startsWith("http://"))) {
+                    return null;
+                }
+                return TileCache.serve(MainActivity.this, u);
+            }
+        });
+        webMap.loadUrl("file:///android_asset/map.html");
+
+        ((Button) findViewById(R.id.btnZoomIn)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                webMap.loadUrl("javascript:mapZoomIn()");
+            }
+        });
+        ((Button) findViewById(R.id.btnZoomOut)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                webMap.loadUrl("javascript:mapZoomOut()");
+            }
+        });
+        ((ImageView) findViewById(R.id.btnLayer)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String[] names = new String[MapActivity.LAYERS.length];
+                for (int i = 0; i < names.length; i++) {
+                    names[i] = MapActivity.LAYERS[i].name;
+                }
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("选择地图图层")
+                        .setItems(names, new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int which) {
+                                applyMainLayer(which);
+                            }
+                        })
+                        .show();
+            }
+        });
+        // 独立定位图标（缩放按钮组下面）：回到注入点
+        findViewById(R.id.btnLocateHome).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (mapReady) {
+                    webMap.loadUrl("javascript:centerOnMarker()");
+                }
+            }
+        });
+    }
+
+    /** 主屏切图层：坐标系变化时把输入坐标与蓝点换算到新坐标系 */
+    private void applyMainLayer(int which) {
+        if (!mapReady || which < 0 || which >= MapActivity.LAYERS.length) {
+            return;
+        }
+        double lat = parseDouble(etLat.getText().toString(), 39.9087);
+        double lng = parseDouble(etLng.getText().toString(), 116.3975);
+        int type = toCoordType(spCoord.getSelectedItemPosition());
+        double[] w = Coord.toWgs84(lat, lng, type);
+        boolean newGcj = MapActivity.LAYERS[which].subAt(w[0], w[1]).gcj();
+        if (newGcj != mapGcj) {
+            double[] d = newGcj ? Coord.fromWgs84(w[0], w[1], Coord.GCJ02) : w;
+            etLat.setText(String.format(java.util.Locale.US, "%.6f", d[0]));
+            etLng.setText(String.format(java.util.Locale.US, "%.6f", d[1]));
+            spCoord.setSelection(newGcj ? 0 : 1);
+            updateCoordHint();
+            Prefs.saveLastInput(this, etLat.getText().toString(), etLng.getText().toString(),
+                    etAlt.getText().toString(), spCoord.getSelectedItemPosition());
+            webMap.loadUrl(String.format(java.util.Locale.US, "javascript:setMarkerAt(%.6f,%.6f)", d[0], d[1]));
+        }
+        mapGcj = newGcj;
+        Prefs.saveInt(this, Prefs.KEY_MAP_LAYER, which);
+        webMap.loadUrl("javascript:setLayer(" + which + ")");
+    }
+
+    /** 智能图层跨境（JS onRegion）：坐标系变化时保持注入点不动，整体换算 */
+    private void applyMainRegionGcj(boolean gcj) {
+        if (!mapReady || gcj == mapGcj) {
+            return;
+        }
+        double lat = parseDouble(etLat.getText().toString(), 39.9087);
+        double lng = parseDouble(etLng.getText().toString(), 116.3975);
+        int type = toCoordType(spCoord.getSelectedItemPosition());
+        double[] w = Coord.toWgs84(lat, lng, type);
+        double[] d = gcj ? Coord.fromWgs84(w[0], w[1], Coord.GCJ02) : w;
+        etLat.setText(String.format(java.util.Locale.US, "%.6f", d[0]));
+        etLng.setText(String.format(java.util.Locale.US, "%.6f", d[1]));
+        spCoord.setSelection(gcj ? 0 : 1);
+        updateCoordHint();
+        mapGcj = gcj;
+        webMap.loadUrl(String.format(java.util.Locale.US, "javascript:setMarkerAt(%.6f,%.6f)", d[0], d[1]));
+    }
+
+    /** 按缩放级别与纬度更新左下角比例尺（约 100 屏幕像素对应的距离） */
+    private void updateScale(double zoom, double lat) {
+        if (tvScale == null) {
+            return;
+        }
+        double mpp = 156543.03392 * Math.cos(Math.toRadians(lat)) / Math.pow(2, zoom);
+        double meters = mpp * 100;
+        double pick = SCALE_STEPS[SCALE_STEPS.length - 1];
+        for (double st : SCALE_STEPS) {
+            if (st >= meters) {
+                pick = st;
+                break;
+            }
+        }
+        tvScale.setText(pick >= 1000
+                ? String.format(java.util.Locale.US, "%.1f km", pick / 1000.0)
+                : String.format(java.util.Locale.US, "%d m", (int) pick));
+    }
+
+    /** 运行中在地图上画蓝色当前位置图标（带方向箭头），停止时隐藏 */
+    private void updateRunningDot() {
+        if (!mapReady || webMap == null) {
+            return;
+        }
+        MockService.LocalBinder b = binder;
+        if (b != null && b.isRunning()) {
+            double la = b.getLatitude();
+            double ln = b.getLongitude();
+            if (Math.abs(la) > 1e-6 || Math.abs(ln) > 1e-6) {
+                double[] g = mapGcj ? Coord.fromWgs84(la, ln, Coord.GCJ02) : new double[]{la, ln};
+                webMap.loadUrl(String.format(java.util.Locale.US, "javascript:setCurrent(%.6f,%.6f)", g[0], g[1]));
+            }
+        } else {
+            webMap.loadUrl("javascript:hideCurrent()");
+        }
+    }
+
+    // ------------------------------------------------------------ 底部三栏
+
+    private void setupTabs() {
+        findViewById(R.id.tabParams).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                togglePanel(0);
+            }
+        });
+        findViewById(R.id.tabRoute).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                togglePanel(1);
+            }
+        });
+        findViewById(R.id.tabFav).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                togglePanel(2);
+            }
+        });
+        applyPanel();
+    }
+
+    private void togglePanel(int idx) {
+        openPanel = (openPanel == idx) ? -1 : idx;
+        if (openPanel == 2) {
+            favTab = FAV_TAB_POINTS;
+            filtered = "";
+            refreshFavList();
+        }
+        applyPanel();
+        if (openPanel != -1) {
+            resetPanelHeight();
+        }
+    }
+
+    private void applyPanel() {
+        findViewById(R.id.panelParams).setVisibility(openPanel == 0 ? View.VISIBLE : View.GONE);
+        findViewById(R.id.panelRoute).setVisibility(openPanel == 1 ? View.VISIBLE : View.GONE);
+        findViewById(R.id.panelFav).setVisibility(openPanel == 2 ? View.VISIBLE : View.GONE);
+        findViewById(R.id.panelBox).setVisibility(openPanel == -1 ? View.GONE : View.VISIBLE);
+        int[][] tabs = {{R.id.tvTabParams, 0}, {R.id.tvTabRoute, 1}, {R.id.tvTabFav, 2}};
+        for (int[] t : tabs) {
+            TextView tv = (TextView) findViewById(t[0]);
+            tv.setTextColor(openPanel == t[1] ? 0xFF2F7BE8 : 0xFF9CA3AF);
+        }
+    }
+
+    // ------------------------------------------------------------ 面板拖动手柄
+
+    private void resetPanelHeight() {
+        if (panelBox == null) {
+            return;
+        }
+        android.view.ViewGroup.LayoutParams lp = panelBox.getLayoutParams();
+        lp.height = defaultPanelH;
+        panelBox.setLayoutParams(lp);
+    }
+
+    /** 面板顶部「——」手柄：上拖面板变高（最高约屏高 72%），下拖收起（只剩底部三栏） */
+    private void setupDragHandle() {
+        panelBox = findViewById(R.id.panelBox);
+        defaultPanelH = panelBox.getLayoutParams().height;
+        View handle = findViewById(R.id.dragHandle);
+        final float[] lastY = new float[1];
+        handle.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        lastY[0] = event.getRawY();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float dy = event.getRawY() - lastY[0];
+                        lastY[0] = event.getRawY();
+                        android.view.ViewGroup.LayoutParams lp = panelBox.getLayoutParams();
+                        int nh = (int) (panelBox.getHeight() - dy);
+                        int maxH = (int) (panelBox.getRootView().getHeight() * 0.72f);
+                        if (nh > maxH) {
+                            nh = maxH;
+                        }
+                        if (nh < dp(60)) {
+                            nh = dp(60);
+                        }
+                        lp.height = nh;
+                        panelBox.setLayoutParams(lp);
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (panelBox.getHeight() < dp(120)) {
+                            openPanel = -1;
+                            applyPanel();
+                        }
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    // ------------------------------------------------------------ 主屏一键离线包
+
+    private void setupOfflinePack() {
+        findViewById(R.id.btnOfflinePack).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!mapReady) {
+                    setStatus("地图还没准备好");
+                    return;
+                }
+                if (packThread != null && packThread.isAlive()) {
+                    setStatus("离线包正在下载中…");
+                    return;
+                }
+                setStatus("正在获取当前视野…");
+                webMap.loadUrl("javascript:reportBounds()");
+            }
+        });
+        updateOfflineInfo();
+    }
+
+    private void updateOfflineInfo() {
+        TextView tv = (TextView) findViewById(R.id.tvOfflineInfo);
+        if (tv == null) {
+            return;
+        }
+        int n = TileCache.count(this);
+        long bytes = TileCache.sizeBytes(this);
+        tv.setText(String.format(java.util.Locale.US,
+                "内置荆州区域离线包；本机缓存 %d 张 · %.1f MB", n, bytes / 1048576.0));
+    }
+
+    /** onBounds 回调（一键下载入口）：按当前视野直接下 10–15 级，不弹菜单 */
+    private void startOfflineFromBounds() {
+        int layer = Prefs.getInt(this, Prefs.KEY_MAP_LAYER, 0);
+        if (layer < 0 || layer >= MapActivity.LAYERS.length) {
+            layer = 0;
+        }
+        MapActivity.Sub sub = MapActivity.LAYERS[layer].subAt(cLat, cLng);
+        if (sub == null) {
+            setStatus("当前视野暂无匹配图层");
+            return;
+        }
+        activeSub = sub;
+        final int zMin = 10;
+        final int zMax = Math.min(15, sub.max);
+        if (Math.abs(bN - bS) <= 0.001 || Math.abs(bE - bW) <= 0.001) {
+            setStatus("视野太小，请放大地图后再试");
+            return;
+        }
+        int[] tc = countMissing(zMin, zMax);
+        int total = tc[0], missing = tc[1];
+        if (total > 20000) {
+            setStatus("当前视野范围太大，请缩小地图后再试");
+            return;
+        }
+        if (missing == 0) {
+            setStatus("当前视野离线包已完整，无需下载");
+            return;
+        }
+        startPack(zMin, zMax, total, missing);
+    }
+
+    /** 返回 {total, missing}，任一超过 20000 张返回 {20001, 20001}（复刻 MapActivity 逻辑） */
+    private int[] countMissing(int zMin, int zMax) {
+        MapActivity.Sub sub = activeSub;
+        int total = 0, missing = 0, subIdx = 0;
+        for (int z = zMin; z <= zMax; z++) {
+            int[] r = tileRange(z);
+            for (int x = r[0]; x <= r[2]; x++) {
+                for (int y = r[1]; y <= r[3]; y++) {
+                    String url = TileCache.fill(sub.url, z, x, y, sub.sub, subIdx++);
+                    boolean baseOk = TileCache.isCached(this, url);
+                    boolean labelOk = sub.labelUrl == null
+                            || TileCache.isCached(this, TileCache.fill(sub.labelUrl, z, x, y, sub.labelSub, subIdx++));
+                    total++;
+                    if (!(baseOk && labelOk)) {
+                        missing++;
+                    }
+                    if (total > 20000) {
+                        return new int[]{20001, 20001};
+                    }
+                }
+            }
+        }
+        return new int[]{total, missing};
+    }
+
+    /** 显示坐标 → 瓦片号范围，四周各多包半张视野 + 1 张（复刻 MapActivity） */
+    private int[] tileRange(int z) {
+        double n = Math.pow(2, z);
+        int padX = (int) Math.ceil(((bE - bW) / 360.0 * n) / 2.0) + 1;
+        int padY = (int) Math.ceil((latToY(bS, n) - latToY(bN, n)) / 2.0) + 1;
+        int x0 = (int) Math.floor((bW + 180.0) / 360.0 * n) - padX;
+        int x1 = (int) Math.floor((bE + 180.0) / 360.0 * n) + padX;
+        x0 = Math.max(0, Math.min((int) n - 1, x0));
+        x1 = Math.max(0, Math.min((int) n - 1, x1));
+        int y0 = (int) Math.floor(latToY(bN, n)) - padY;
+        int y1 = (int) Math.floor(latToY(bS, n)) + padY;
+        y0 = Math.max(0, Math.min((int) n - 1, y0));
+        y1 = Math.max(0, Math.min((int) n - 1, y1));
+        return new int[]{x0, y0, x1, y1};
+    }
+
+    private static double latToY(double lat, double n) {
+        double lr = Math.toRadians(Math.max(-85.05112878, Math.min(85.05112878, lat)));
+        return (1.0 - Math.log(Math.tan(lr) + 1.0 / Math.cos(lr)) / Math.PI) / 2.0 * n;
+    }
+
+    /** 后台线程逐张拉取缺失瓦片，进度写地图状态条 */
+    private void startPack(final int zMin, final int zMax, final int total, final int expected) {
+        final MapActivity.Sub sub = activeSub;
+        final android.content.Context ctx = getApplicationContext();
+        final int[][] ranges = new int[zMax - zMin + 1][];
+        for (int z = zMin; z <= zMax; z++) {
+            ranges[z - zMin] = tileRange(z);
+        }
+        final String label = String.format(java.util.Locale.US, "离线包 %d–%d 级", zMin, zMax);
+        Runnable r = new Runnable() {
+            @Override
+            public void run() {
+                int done = 0, ok = 0, skipped = 0;
+                long t0 = System.currentTimeMillis();
+                int subIdx = 0;
+                for (int z = zMin; z <= zMax; z++) {
+                    int[] rg = ranges[z - zMin];
+                    for (int x = rg[0]; x <= rg[2]; x++) {
+                        for (int y = rg[1]; y <= rg[3]; y++) {
+                            String url = TileCache.fill(sub.url, z, x, y, sub.sub, subIdx++);
+                            String lbl = sub.labelUrl == null ? null
+                                    : TileCache.fill(sub.labelUrl, z, x, y, sub.labelSub, subIdx++);
+                            if (TileCache.isCached(ctx, url) && (lbl == null || TileCache.isCached(ctx, lbl))) {
+                                skipped++;
+                                continue;
+                            }
+                            if (TileCache.isCached(ctx, url) || TileCache.fetchToCache(ctx, url, sub.fallback)) {
+                                ok++;
+                            }
+                            if (lbl != null) {
+                                TileCache.fetchToCache(ctx, lbl, null);
+                            }
+                            done++;
+                            if (done % 25 == 0) {
+                                final int d = done;
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        setStatus(String.format(java.util.Locale.US, "%s：%d / %d 张",
+                                                label, d, expected));
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
+                final int okF = ok, doneF = done, skipF = skipped;
+                final long secs = (System.currentTimeMillis() - t0) / 1000;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing()) {
+                            return;
+                        }
+                        String msg = doneF == 0
+                                ? label + "：该范围已全部保存，无需下载"
+                                : String.format(java.util.Locale.US, "%s完成：新下载 %d / %d 张，跳过已保存 %d 张，用时 %d s",
+                                label, okF, doneF, skipF, secs);
+                        setStatus(msg);
+                        Toast.makeText(MainActivity.this, msg, doneF == 0 ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+                        updateOfflineInfo();
+                    }
+                });
+            }
+        };
+        packThread = new Thread(r, "main-offline-pack");
+        packThread.start();
+        setStatus(label + "：" + expected + " 张待下载，准备中…");
+    }
+
+    /** JS -> Native：主屏地图回调（坐标为当前图层坐标系：高德=GCJ-02，全球=WGS84） */
+    private final class MainMapBridge {
+
+        /** 点地图 / 拖动蓝点：更新注入坐标 */
+        @JavascriptInterface
+        public void onPick(final String la, final String ln) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        double lat = Double.parseDouble(la);
+                        double lng = Double.parseDouble(ln);
+                        etLat.setText(String.format(java.util.Locale.US, "%.6f", lat));
+                        etLng.setText(String.format(java.util.Locale.US, "%.6f", lng));
+                        spCoord.setSelection(mapGcj ? 0 : 1);
+                        updateCoordHint();
+                        Prefs.saveLastInput(MainActivity.this, etLat.getText().toString(),
+                                etLng.getText().toString(), etAlt.getText().toString(),
+                                spCoord.getSelectedItemPosition());
+                        if (lastRunning && binder != null) {
+                            doStart(); // 运行中改点：直接热更新注入坐标
+                        } else {
+                            setStatus("已选点：" + lat + ", " + lng);
+                        }
+                    } catch (Throwable ignore) {
+                        // 忽略非法值
+                    }
+                }
+            });
+        }
+
+        /** 智能图层按地图中心判定的坐标系变化 */
+        @JavascriptInterface
+        public void onRegion(final String region, final String crs) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    applyMainRegionGcj("gcj".equals(crs));
+                }
+            });
+        }
+
+        /** 缩放变化 → 左下角比例尺 */
+        @JavascriptInterface
+        public void onZoom(final String z, final String lat) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        updateScale(Double.parseDouble(z), Double.parseDouble(lat));
+                    } catch (Throwable ignore) {
+                        // 忽略
+                    }
+                }
+            });
+        }
+
+        /** 当前视野回报：主屏一键下载离线包直接从此处开始 */
+        @JavascriptInterface
+        public void onBounds(final String w, final String s, final String e, final String n,
+                             final String clat, final String clng) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        bW = Double.parseDouble(w);
+                        bS = Double.parseDouble(s);
+                        bE = Double.parseDouble(e);
+                        bN = Double.parseDouble(n);
+                        cLat = Double.parseDouble(clat);
+                        cLng = Double.parseDouble(clng);
+                        startOfflineFromBounds();
+                    } catch (Throwable ignore) {
+                        // 忽略非法值
+                    }
+                }
+            });
+        }
+    }
+
+    // ------------------------------------------------------------- 工具
+
+    private void setStatus(String text) {
+        if (tvStatus != null && !TextUtils.isEmpty(text)) {
+            tvStatus.setText(text);
+        }
+        if (tvMapStatus != null && !TextUtils.isEmpty(text)) {
+            tvMapStatus.setText(text);
+            tvMapStatus.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private static double parseDouble(String s, double def) {
+        try {
+            return Double.parseDouble(s.trim());
+        } catch (Throwable t) {
+            return def;
+        }
+    }
+}
