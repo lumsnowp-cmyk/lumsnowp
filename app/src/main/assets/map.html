@@ -81,7 +81,8 @@
       POLYS = [pj.mainland, pj.hainan, pj.taiwan];
       HKMT = [pj.taiwan, pj.hk, pj.mo];
     } catch (e2) { POLYS = []; HKMT = []; }
-    map = L.map('map', { zoomControl: true, attributionControl: true, zoomSnap: 0.5 });
+    // 主屏（home）不用 Leaflet 默认左上角缩放控件（会被标题标签挡住），用主界面右侧 +/− 按钮
+    map = L.map('map', { zoomControl: mode !== 'home', attributionControl: true, zoomSnap: 0.5 });
     map.setView([lat, lng], 16);
     setLayer(typeof layer === 'number' ? layer : 0);
     map.on('click', function (e) {
@@ -195,6 +196,7 @@
   /** arr = [[lat,lng],...]：画出路网折线 + 起/终标记，并缩放到整条路线 */
   function setPreviewPath(arr) {
     if (!map || !arr || arr.length < 2) return;
+    map.invalidateSize();
     if (previewLine) { map.removeLayer(previewLine); }
     for (var i = 0; i < previewMarkers.length; i++) map.removeLayer(previewMarkers[i]);
     previewMarkers = [];
@@ -204,9 +206,20 @@
     map.fitBounds(previewLine.getBounds(), { padding: [40, 40], maxZoom: 17 });
   }
 
+  /** 清除主界面上的行驶路线折线（模拟停止时调用） */
+  function clearPreviewPath() {
+    if (previewLine) { map.removeLayer(previewLine); previewLine = null; }
+    for (var i = 0; i < previewMarkers.length; i++) map.removeLayer(previewMarkers[i]);
+    previewMarkers = [];
+  }
+
+  /** 主界面面板展开/收起后 WebView 尺寸变化，让 Leaflet 重新测量容器 */
+  function mapResize() {
+    if (map) { map.invalidateSize(); }
+  }
+
   /** 服务每 0.5 s 推一次当前注入位置（GCJ-02） */
-  function setCurrent(lat, lng) {
-    if (!map) return;
+  function setCurrent(lat, lng) {    if (!map) return;
     if (!currentDot) {
       currentDot = L.marker([lat, lng], {
         icon: L.divIcon({

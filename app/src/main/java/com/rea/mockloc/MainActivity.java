@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
     private static final int REQ_MAP = 1002;
     private static final int REQ_ROUTE = 1003;
     private static final int REQ_IMPORT_GPX = 1004;
+    private static final int REQ_LOC_MAIN = 1005;
 
     /** 场景模板：匀速 / 城市驾驶 / 日常步行 / 骑行（1.7.0） */
     private static final String[] SCENES = {"标准（匀速）", "城市驾驶", "日常步行", "骑行"};
@@ -84,7 +85,7 @@ public class MainActivity extends Activity {
     private boolean mapGcj = true;
     private TextView tvMapStatus;
     private TextView tvScale;
-    /** 当前展开的功能面板：0 参数 / 1 路线 / 2 收藏夹 / -1 收起 */
+    /** 当前展开的功能面板：0 定位 / 1 路线 / 2 收藏夹 / 3 模拟参数 / -1 收起 */
     private int openPanel = 0;
 
     private static final double[] SCALE_STEPS = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000};
@@ -1161,6 +1162,12 @@ public class MainActivity extends Activity {
                 pendingRouteStart = false;
                 setStatus("需要定位权限才能注册测试 Provider");
             }
+        } else if (requestCode == REQ_LOC_MAIN) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                locateRealMain();
+            } else {
+                setStatus("需要定位权限才能获取实际位置");
+            }
         }
     }
 
@@ -1226,7 +1233,7 @@ public class MainActivity extends Activity {
         applyRoute(wgs[0], wgs[1], modeName);
     }
 
-    /** 记住最近一条路线（WGS84），供「查看已规划路线」随时打开 */
+    /** 记住最近一条路线（WGS84），供「查看已规划路线」随时打开；同时在主界面地图画出行驶路线 */
     private void setPreview(double[] lats, double[] lngs, String label) {
         previewLats = lats;
         previewLngs = lngs;
@@ -1235,6 +1242,32 @@ public class MainActivity extends Activity {
         if (b != null) {
             b.setVisibility(View.VISIBLE);
             b.setText("查看路线：" + label);
+        }
+        showRouteOnMainMap();
+    }
+
+    /** 主界面地图画行驶路线（WGS84 → 当前图层显示坐标后交给 setPreviewPath） */
+    private void showRouteOnMainMap() {
+        if (!mapReady || webMap == null || previewLats == null || previewLats.length < 2) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < previewLats.length; i++) {
+            double[] d = mapGcj ? Coord.fromWgs84(previewLats[i], previewLngs[i], Coord.GCJ02)
+                    : new double[]{previewLats[i], previewLngs[i]};
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(String.format(java.util.Locale.US, "[%.6f,%.6f]", d[0], d[1]));
+        }
+        sb.append(']');
+        webMap.loadUrl("javascript:setPreviewPath(" + sb + ")");
+    }
+
+    /** 清除主界面地图上的行驶路线（模拟停止时） */
+    private void clearRouteOnMainMap() {
+        if (mapReady && webMap != null) {
+            webMap.loadUrl("javascript:clearPreviewPath()");
         }
     }
 
@@ -1289,6 +1322,16 @@ public class MainActivity extends Activity {
                 speed, modeName);
         if (ok) {
             lastRunning = true;
+            // 需求：路线模拟开始后主界面显示行驶路线图——收起面板露出整屏地图，
+            // 等布局稳定后按整条路线 fit 视野（此时面板收起，容器尺寸正确）
+            openPanel = -1;
+            applyPanel();
+            ui.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    showRouteOnMainMap();
+                }
+            }, 1500);
         } else {
             lastRunning = false;
         }
@@ -1831,13 +1874,11 @@ public class MainActivity extends Activity {
                         .show();
             }
         });
-        // 独立定位图标（缩放按钮组下面）：回到注入点
-        findViewById(R.id.btnLocateHome).setOnClickListener(new View.OnClickListener() {
+        // 实际当前位置（1.9.7：替换原「回到注入点」按钮）
+        findViewById(R.id.btnRealLoc).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (mapReady) {
-                    webMap.loadUrl("javascript:centerOnMarker()");
-                }
+                locateRealMain();
             }
         });
     }
@@ -1865,6 +1906,7 @@ public class MainActivity extends Activity {
         mapGcj = newGcj;
         Prefs.saveInt(this, Prefs.KEY_MAP_LAYER, which);
         webMap.loadUrl("javascript:setLayer(" + which + ")");
+        showRouteOnMainMap(); // 图层坐标系可能变化，重画行驶路线
     }
 
     /** 智能图层跨境（JS onRegion）：坐标系变化时保持注入点不动，整体换算 */
@@ -1883,6 +1925,7 @@ public class MainActivity extends Activity {
         updateCoordHint();
         mapGcj = gcj;
         webMap.loadUrl(String.format(java.util.Locale.US, "javascript:setMarkerAt(%.6f,%.6f)", d[0], d[1]));
+        showRouteOnMainMap(); // 坐标系变化，重画行驶路线
     }
 
     /** 按缩放级别与纬度更新左下角比例尺（约 100 屏幕像素对应的距离） */
@@ -1919,6 +1962,7 @@ public class MainActivity extends Activity {
             }
         } else {
             webMap.loadUrl("javascript:hideCurrent()");
+            clearRouteOnMainMap();
         }
     }
 
@@ -1943,6 +1987,12 @@ public class MainActivity extends Activity {
                 togglePanel(2);
             }
         });
+        findViewById(R.id.tabSim).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                togglePanel(3);
+            }
+        });
         applyPanel();
     }
 
@@ -1954,20 +2004,29 @@ public class MainActivity extends Activity {
             refreshFavList();
         }
         applyPanel();
-        if (openPanel != -1) {
+        if (openPanel == 1) {
+            // 需求：点「模拟路线」栏目默认整个面板最大化
+            android.view.ViewGroup.LayoutParams lp = panelBox.getLayoutParams();
+            lp.height = maxPanelH();
+            panelBox.setLayoutParams(lp);
+        } else if (openPanel != -1) {
             resetPanelHeight();
         }
     }
 
     private void applyPanel() {
-        findViewById(R.id.panelParams).setVisibility(openPanel == 0 ? View.VISIBLE : View.GONE);
+        findViewById(R.id.panelLoc).setVisibility(openPanel == 0 ? View.VISIBLE : View.GONE);
         findViewById(R.id.panelRoute).setVisibility(openPanel == 1 ? View.VISIBLE : View.GONE);
         findViewById(R.id.panelFav).setVisibility(openPanel == 2 ? View.VISIBLE : View.GONE);
+        findViewById(R.id.panelParams).setVisibility(openPanel == 3 ? View.VISIBLE : View.GONE);
         findViewById(R.id.panelBox).setVisibility(openPanel == -1 ? View.GONE : View.VISIBLE);
-        int[][] tabs = {{R.id.tvTabParams, 0}, {R.id.tvTabRoute, 1}, {R.id.tvTabFav, 2}};
+        int[][] tabs = {{R.id.tvTabParams, 0}, {R.id.tvTabRoute, 1}, {R.id.tvTabFav, 2}, {R.id.tvTabSim, 3}};
         for (int[] t : tabs) {
             TextView tv = (TextView) findViewById(t[0]);
             tv.setTextColor(openPanel == t[1] ? 0xFF2F7BE8 : 0xFF9CA3AF);
+        }
+        if (mapReady && webMap != null) {
+            webMap.loadUrl("javascript:mapResize()");
         }
     }
 
@@ -1982,7 +2041,12 @@ public class MainActivity extends Activity {
         panelBox.setLayoutParams(lp);
     }
 
-    /** 面板顶部「——」手柄：上拖面板变高（最高约屏高 72%），下拖收起（只剩底部三栏） */
+    /** 面板最大高度：约 72% 屏高 */
+    private int maxPanelH() {
+        return (int) (panelBox.getRootView().getHeight() * 0.72f);
+    }
+
+    /** 面板顶部「——」手柄：上拖面板变高（最高约 72% 屏高），下拖收起（只剩底部栏目） */
     private void setupDragHandle() {
         panelBox = findViewById(R.id.panelBox);
         defaultPanelH = panelBox.getLayoutParams().height;
@@ -2000,7 +2064,7 @@ public class MainActivity extends Activity {
                         lastY[0] = event.getRawY();
                         android.view.ViewGroup.LayoutParams lp = panelBox.getLayoutParams();
                         int nh = (int) (panelBox.getHeight() - dy);
-                        int maxH = (int) (panelBox.getRootView().getHeight() * 0.72f);
+                        int maxH = maxPanelH();
                         if (nh > maxH) {
                             nh = maxH;
                         }
@@ -2016,6 +2080,9 @@ public class MainActivity extends Activity {
                             openPanel = -1;
                             applyPanel();
                         }
+                        if (mapReady && webMap != null) {
+                            webMap.loadUrl("javascript:mapResize()");
+                        }
                         return true;
                     default:
                         return false;
@@ -2026,6 +2093,57 @@ public class MainActivity extends Activity {
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    // ------------------------------------------------------------ 主屏「实际当前位置」
+    // 复刻 MapActivity.locateReal：模拟停止时现场定位；运行中回放开模拟前记录的真实位置
+
+    private void locateRealMain() {
+        if (MockService.isMockRunning()) {
+            double[] r = Prefs.loadRealLocation(this);
+            if (r == null) {
+                Toast.makeText(this, "模拟运行中，系统返回的是模拟位置，且没有记录过真实位置", Toast.LENGTH_LONG).show();
+                return;
+            }
+            showRealLocationMain(r[0], r[1], (float) r[2], true);
+            long mins = Math.max(0, (System.currentTimeMillis() - (long) r[3]) / 60000);
+            setStatus("模拟运行中：显示开始模拟前记录的实际位置（" + mins + " 分钟前）");
+            return;
+        }
+        if (!RealLocation.hasPermission(this)) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC_MAIN);
+            return;
+        }
+        setStatus("正在获取实际位置…");
+        RealLocation.request(this, 6000, new RealLocation.Callback() {
+            @Override
+            public void onLocation(android.location.Location loc) {
+                if (isFinishing()) {
+                    return;
+                }
+                if (loc == null) {
+                    setStatus("未获取到实际位置：请打开定位（GPS）后到开阔处重试");
+                    return;
+                }
+                Prefs.saveRealLocation(MainActivity.this, loc.getLatitude(), loc.getLongitude(),
+                        loc.getAccuracy(), loc.getTime());
+                showRealLocationMain(loc.getLatitude(), loc.getLongitude(), loc.getAccuracy(), true);
+            }
+        });
+    }
+
+    /** WGS84 → 当前图层坐标后交给 JS 画实际位置蓝点并居中（不动注入点） */
+    private void showRealLocationMain(double wgsLat, double wgsLng, float acc, boolean pan) {
+        if (!mapReady || webMap == null) {
+            return;
+        }
+        double[] d = mapGcj ? Coord.fromWgs84(wgsLat, wgsLng, Coord.GCJ02)
+                : new double[]{wgsLat, wgsLng};
+        webMap.loadUrl(String.format(java.util.Locale.US, "javascript:locateMe(%.6f,%.6f,%.0f,%s)",
+                d[0], d[1], acc <= 0 ? 20 : acc, pan ? "true" : "false"));
+        setStatus(String.format(java.util.Locale.US, "实际位置 %.6f, %.6f（±%.0f m）",
+                d[0], d[1], acc <= 0 ? 20 : acc));
     }
 
     // ------------------------------------------------------------ 主屏一键离线包

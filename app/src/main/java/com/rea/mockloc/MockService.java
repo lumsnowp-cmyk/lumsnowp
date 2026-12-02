@@ -1,0 +1,855 @@
+package com.rea.mockloc;
+
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.os.SystemClock;
+import android.app.Service;
+import android.content.Intent;
+import android.graphics.PixelFormat;
+import android.location.Location;
+import android.location.LocationManager;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.LayoutInflater;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.TextView;
+
+import java.util.Locale;
+
+/**
+ * 模拟定位前台服务：注册测试 Provider、按间隔注入坐标、维护悬浮窗与常驻通知。
+ * 注入逻辑参考 Android 官方测试 Provider 机制，不含任何第三方闭源代码。
+ */
+public class MockService extends Service {
+
+    private static final String TAG = "MockService";
+    public static final String ACTION_STOP = "com.rea.mockloc.ACTION_STOP";
+    /** 地图页打开时隐藏悬浮窗，避免盖住地图页底部按钮 */
+    public static final String ACTION_OVERLAY_OFF = "com.rea.mockloc.ACTION_OVERLAY_OFF";
+    public static final String ACTION_OVERLAY_ON = "com.rea.mockloc.ACTION_OVERLAY_ON";
+
+    private static final String CHANNEL_ID = "mock_location";
+    private static final int NOTIFICATION_ID = 1001;
+    private static final String[] PROVIDERS = new String[]{"gps", "network"};
+
+    private LocationManager locationManager;
+    private HandlerThread workerThread;
+    private Handler workerHandler;
+
+    private volatile boolean running = false;
+    /** 进程级"模拟是否在跑"：地图页没绑定服务时也能判断系统定位是不是假的（1.6.0） */
+    private static volatile boolean sRunning = false;
+
+    /** 模拟运行中，系统所有定位 API 返回的都是注入的假坐标 */
+    public static boolean isMockRunning() {
+        return sRunning;
+    }
+    private boolean loggedFirstShot = false;
+    private int lastOverlayX = -1;
+    private int lastOverlayY = -1;
+
+    private double latitude;
+    private double longitude;
+    private float altitude = 30f;
+    private float accuracy = 1f;
+    private int decimals = 0;
+    private double radiusMeters = 0;
+    private long intervalMs = 200;
+    private int coordType = Coord.WGS84;
+
+    // ---- 路线模式状态 ----
+    public static final int LOOP_CYCLE = 0;     // 到终点后回到起点
+    public static final int LOOP_PINGPONG = 1;  // 往返
+    public static final int LOOP_ONCE = 2;      // 到终点后停止
+    private boolean routeMode = false;
+    private double[] routeLat;      // WGS84 折线顶点
+    private double[] routeLng;
+    private double[] routeCum;      // 每个顶点处的累计距离（米）
+    private double routeTotal;      // 总长度（米）
+    private double routePos;        // 当前位置（米）
+    private double speedMps;        // 速度（m/s）
+    private int loopMode = LOOP_CYCLE;
+    private String routeModeName = "路线";
+    private boolean routeReverse = false;
+    /** 单次路线已到终点：继续在终点注入，不再推进（1.9.2） */
+    private boolean routeFinished = false;
+    private long lastTickUptime;
+    private long lastProgressUptime;
+    private long lastNotifUptime;
+    private float routeBearing;
+
+    // ---- 运动学（1.7.0）----
+    /** 场景模板开关：起步加速 + 转弯减速 */
+    private boolean kinematics = false;
+    /** 本轮路线起始时间，用于起步加速曲线 */
+    private long routeStartUptime;
+    /** 本次 tick 的实际速度（m/s），写入 Location 与 ETA */
+    private double effectiveSpeedMps;
+
+    private WindowManager windowManager;
+    private View overlayView;
+    private TextView overlayText;
+    private WindowManager.LayoutParams overlayParams;
+
+    public interface Listener {
+        /** 服务是状态的唯一真源，订阅方只读快照（1.7.0） */
+        void onState(MockState state);
+    }
+
+    private Listener listener;
+    private volatile MockState currentState = MockState.idle("未运行");
+
+    public MockState getState() {
+        return currentState;
+    }
+
+    private void publish(MockState state) {
+        currentState = state;
+        Listener l = listener;
+        if (l != null) {
+            l.onState(state);
+        }
+    }
+
+    public static class LocalBinder extends android.os.Binder {
+        private final MockService service;
+
+        LocalBinder(MockService service) {
+            this.service = service;
+        }
+
+        public boolean isRunning() {
+            return service.currentState.running;
+        }
+
+        /** 只读状态快照，订阅方不再自行推断服务状态 */
+        public MockState getState() {
+            return service.getState();
+        }
+
+        /** 场景模板：开启后模拟起步加速与转弯减速 */
+        public void setKinematics(boolean on) {
+            service.kinematics = on;
+        }
+
+        /** 当前注入的 WGS84 坐标（供地图预览页实时显示） */
+        public double getLatitude() {
+            return service.latitude;
+        }
+
+        public double getLongitude() {
+            return service.longitude;
+        }
+
+        public boolean isRouteMode() {
+            return service.routeMode;
+        }
+
+        public boolean startMock(double lat, double lng, float alt, float acc,
+                                 int decimals, double radius, long interval, int coord) {
+            return service.startMock(lat, lng, alt, acc, decimals, radius, interval, coord);
+        }
+
+        /** 沿折线运动；lats/lngs 为 WGS84；speedKmh 为运动速度；loopMode 见 LOOP_* */
+        public boolean startRoute(double[] lats, double[] lngs, float alt, float acc,
+                                  int decimals, double radius, long interval,
+                                  int loopMode, double speedKmh, String modeName) {
+            return service.startRoute(lats, lngs, alt, acc, decimals, radius, interval,
+                    loopMode, speedKmh, modeName);
+        }
+
+        public void stopMock() {
+            service.stopMockInternal(true);
+        }
+
+        public void setListener(Listener l) {
+            service.listener = l;
+        }
+    }
+
+    private final IBinder binder = new LocalBinder(this);
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (!running) {
+                return;
+            }
+            try {
+                injectOnce();
+            } catch (Throwable t) {
+                Log.w(TAG, "inject failed", t);
+            }
+            if (running) {
+                workerHandler.postDelayed(this, intervalMs);
+            }
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        locationManager = (LocationManager) getSystemService(LOCATION_SERVICE);
+        windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        createChannel();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return binder;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? null : intent.getAction();
+        if (ACTION_STOP.equals(action)) {
+            stopMockInternal(true);
+            return START_NOT_STICKY;
+        }
+        // v1.9.1 L1 加固：签名/完整性被破坏时服务直接退出（停止动作在上面已放行）
+        if (!Integrity.verify(this)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        // v1.9.0：未授权不允许拉起注入服务（停止动作始终放行）
+        if (!License.isActivated(this)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_OVERLAY_OFF.equals(action) || ACTION_OVERLAY_ON.equals(action)) {
+            // 由地图页用普通 startService 触发；服务若没在跑就不必进前台
+            if (!running) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            if (ACTION_OVERLAY_OFF.equals(action)) {
+                hideOverlay();
+            } else {
+                showOverlay();
+            }
+            return START_NOT_STICKY;
+        }
+        // 每次由 startForegroundService 拉起都必须在 5 秒内进入前台
+        startForegroundSafely(buildNotification("模拟定位服务运行中"));
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        stopMockInternal(false);
+        super.onDestroy();
+    }
+
+    // ---------------------------------------------------------------- 启动 / 停止
+
+    private boolean startMock(double lat, double lng, float alt, float acc,
+                              int dec, double radius, long interval, int coord) {
+        if (running) {
+            // 已在运行：直接更新参数，下一轮注入即生效（路线模式切回定点）
+            routeMode = false;
+            latitude = lat;
+            longitude = lng;
+            altitude = alt;
+            accuracy = acc;
+            decimals = dec;
+            radiusMeters = radius;
+            intervalMs = interval <= 0 ? 200 : interval;
+            coordType = coord;
+            publish(MockState.point(latitude, longitude,
+                    String.format(Locale.US, "运行中 · 注入 %.6f, %.6f", latitude, longitude)));
+            return true;
+        }
+        routeMode = false;
+        latitude = lat;
+        longitude = lng;
+        altitude = alt;
+        accuracy = acc;
+        decimals = dec;
+        radiusMeters = radius;
+        intervalMs = interval <= 0 ? 200 : interval;
+        coordType = coord;
+
+        if (!setupProvidersOrReport()) {
+            return false;
+        }
+        startLoop();
+        startForegroundSafely(buildNotification("正在模拟定位 " + String.format(Locale.US, "%.6f,%.6f", latitude, longitude)));
+        showOverlay();
+        publish(MockState.point(latitude, longitude,
+                String.format(Locale.US, "运行中 · 注入 %.6f, %.6f", latitude, longitude)));
+        return true;
+    }
+
+    /**
+     * 路线模拟：沿 WGS84 折线按速度推进。
+     * 已在运行时直接替换路线数据（热切换），不重建 Provider 与线程。
+     */
+    private boolean startRoute(double[] lats, double[] lngs, float alt, float acc,
+                               int dec, double radius, long interval,
+                               int loop, double speedKmh, String modeName) {
+        if (lats == null || lngs == null || lats.length < 2) {
+            publish(MockState.idle("路线至少需要 2 个点"));
+            return false;
+        }
+        int n = Math.min(lats.length, lngs.length);
+        double[] cum = new double[n];
+        double total = 0;
+        for (int i = 1; i < n; i++) {
+            total += MapActivity.distanceMeters(lats[i - 1], lngs[i - 1], lats[i], lngs[i]);
+            cum[i] = total;
+        }
+        if (total < 1) {
+            publish(MockState.idle("路线太短（< 1 米），请把点拉开一些"));
+            return false;
+        }
+
+        routeLat = lats;
+        routeLng = lngs;
+        routeCum = cum;
+        routeTotal = total;
+        routePos = 0;
+        routeReverse = false;
+        routeFinished = false;
+        routeBearing = (float) bearingDeg(lats[0], lngs[0], lats[1], lngs[1]);
+        speedMps = Math.max(0.1, speedKmh / 3.6);
+        loopMode = loop;
+        routeModeName = modeName == null ? "路线" : modeName;
+        altitude = alt;
+        accuracy = acc;
+        decimals = dec;
+        radiusMeters = radius;
+        intervalMs = interval <= 0 ? 200 : interval;
+        routeMode = true;
+        latitude = lats[0];
+        longitude = lngs[0];
+        lastTickUptime = SystemClock.elapsedRealtime();
+        routeStartUptime = lastTickUptime;
+        effectiveSpeedMps = speedMps;
+        lastProgressUptime = 0;
+        lastNotifUptime = 0;
+
+        if (running) {
+            publish(routeState());
+            return true;
+        }
+        if (!setupProvidersOrReport()) {
+            routeMode = false;
+            return false;
+        }
+        startLoop();
+        startForegroundSafely(buildNotification(routeProgressText()));
+        showOverlay();
+        publish(routeState());
+        return true;
+    }
+
+    private boolean setupProvidersOrReport() {
+        try {
+            setupProviders();
+            return true;
+        } catch (SecurityException e) {
+            publish(MockState.idle("缺少模拟位置权限：请到「开发者选项 → 选择模拟位置信息应用」选中本应用"));
+            return false;
+        } catch (Throwable t) {
+            publish(MockState.idle("注册测试 Provider 失败：" + t.getClass().getSimpleName()));
+            return false;
+        }
+    }
+
+    private void startLoop() {
+        workerThread = new HandlerThread("mock-worker");
+        workerThread.start();
+        workerHandler = new Handler(workerThread.getLooper());
+
+        running = true;
+        sRunning = true;
+        loggedFirstShot = false;
+        workerHandler.post(tick);
+    }
+
+    private void stopMockInternal(boolean notify) {
+        boolean wasRunning = running;
+        running = false;
+        sRunning = false;
+
+        if (workerHandler != null) {
+            workerHandler.removeCallbacksAndMessages(null);
+        }
+        if (workerThread != null) {
+            workerThread.quitSafely();
+            workerThread = null;
+            workerHandler = null;
+        }
+
+        removeProviders();
+        hideOverlay();
+        routeFinished = false;
+
+        if (notify && wasRunning) {
+            publish(MockState.idle("已停止"));
+        } else if (notify) {
+            publish(MockState.idle("未运行"));
+        }
+        stopForeground(true);
+        stopSelf();
+    }
+
+    // ---------------------------------------------------------------- 注入
+
+    private void setupProviders() {
+        for (String name : PROVIDERS) {
+            try {
+                if ("gps".equals(name)) {
+                    // 路线模式会写 bearing/speed，两个 Provider 都声明支持
+                    locationManager.addTestProvider(name, false, true, true, true, true, true, true, 3, 2);
+                } else {
+                    locationManager.addTestProvider(name, false, false, false, true, true, false, false, 2, 2);
+                }
+            } catch (IllegalArgumentException ignore) {
+                // Provider 已存在，直接启用即可
+            }
+            try {
+                locationManager.setTestProviderEnabled(name, true);
+            } catch (IllegalArgumentException ignore) {
+                // 忽略
+            }
+        }
+    }
+
+    private void removeProviders() {
+        if (locationManager == null) {
+            return;
+        }
+        for (String name : PROVIDERS) {
+            try {
+                locationManager.setTestProviderEnabled(name, false);
+            } catch (Throwable ignore) {
+                // 忽略
+            }
+            try {
+                locationManager.removeTestProvider(name);
+            } catch (Throwable ignore) {
+                // 忽略
+            }
+        }
+    }
+
+    private void injectOnce() {
+        float outBearing = 0f;
+        float outSpeed = 0f;
+        if (routeMode) {
+            if (!advanceRoute()) {
+                return; // 单次模式到达终点：已停止
+            }
+            outBearing = routeBearing;
+            outSpeed = (float) effectiveSpeedMps;
+        }
+        double[] offset = Coord.randomOffset(latitude, longitude, radiusMeters);
+        double outLat = Coord.truncate(offset[0], decimals);
+        double outLng = Coord.truncate(offset[1], decimals);
+
+        if (!loggedFirstShot) {
+            loggedFirstShot = true;
+            Log.d(TAG, "first shot " + String.format(Locale.US, "%.7f,%.7f", outLat, outLng));
+        }
+
+        Location location = new Location("gps");
+        location.setLatitude(outLat);
+        location.setLongitude(outLng);
+        location.setAltitude(altitude);
+        location.setAccuracy(accuracy);
+        location.setBearing(outBearing);
+        location.setSpeed(outSpeed);
+        location.setTime(System.currentTimeMillis());
+        location.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+        if (Build.VERSION.SDK_INT >= 29) {
+            location.setElapsedRealtimeUncertaintyNanos(0.0d);
+        }
+
+        Bundle extras = new Bundle();
+        extras.putInt("satellites", 7);
+        extras.putInt("locationType", 7);
+        extras.putInt("LM-YXD", 1);
+        location.setExtras(extras);
+
+        // Android 12+：把系统标记的“模拟位置”抹掉
+        if (Build.VERSION.SDK_INT >= 31) {
+            location.setMock(false);
+        }
+
+        for (String name : PROVIDERS) {
+            try {
+                locationManager.setTestProviderLocation(name, location);
+            } catch (Throwable t) {
+                Log.w(TAG, "setTestProviderLocation failed: " + name, t);
+            }
+        }
+
+        // 悬浮窗 / 状态栏 / 通知：路线模式按 1s / 3s 节流刷新，定点模式每次都刷
+        final String overlayMsg = routeMode
+                ? String.format(Locale.US, "%s %d%%\n%.6f, %.6f", routeModeName, routePercent(), latitude, longitude)
+                : String.format(Locale.US, "模拟中 %.6f, %.6f", latitude, longitude);
+        if (overlayText != null) {
+            overlayText.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (overlayText != null && running) {
+                        overlayText.setText(overlayMsg);
+                    }
+                }
+            });
+        }
+        if (routeMode) {
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastProgressUptime >= 1000) {
+                lastProgressUptime = now;
+                publish(routeState());
+            }
+            if (now - lastNotifUptime >= 3000) {
+                lastNotifUptime = now;
+                updateNotification(routeProgressText());
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 路线推进
+
+    /** 按真实流逝时间推进；单次模式到达终点后停在终点继续注入（1.9.2） */
+    private boolean advanceRoute() {
+        if (routeFinished) {
+            effectiveSpeedMps = 0;
+            placeOnRoute();
+            return true;
+        }
+        long now = SystemClock.elapsedRealtime();
+        double dt = Math.min(5.0, (now - lastTickUptime) / 1000.0);
+        lastTickUptime = now;
+
+        double speed = speedMps;
+        if (kinematics) {
+            // 起步 3 秒由 35% 线性升到目标速度；临近折点 25 m 内平滑降到 50%
+            long sinceStart = now - routeStartUptime;
+            double ramp = Math.min(1.0, 0.35 + 0.65 * (sinceStart / 3000.0));
+            speed *= ramp * cornerFactor(routePos);
+        }
+        effectiveSpeedMps = speed;
+        routePos += speed * dt;
+
+        if (loopMode == LOOP_CYCLE) {
+            if (routeTotal > 0) {
+                routePos = routePos % routeTotal;
+            }
+        } else if (loopMode == LOOP_PINGPONG) {
+            double span = routeTotal * 2;
+            if (span > 0) {
+                double p = routePos % span;
+                routeReverse = p > routeTotal;
+                routePos = routeReverse ? span - p : p;
+            }
+        } else if (routePos >= routeTotal) {
+            // 单次模式：到达终点后不摘除 Provider，定位保持在终点（1.9.2）
+            routePos = routeTotal;
+            routeFinished = true;
+            effectiveSpeedMps = 0;
+            placeOnRoute();
+            injectFinalShot();
+            publish(routeState());
+            updateNotification(routeProgressText());
+            return true;
+        }
+        placeOnRoute();
+        return true;
+    }
+
+    /** 距离下一个折点越近速度越低，模拟转弯减速（1.7.0） */
+    private double cornerFactor(double pos) {
+        double lookAhead = 25.0;
+        for (int i = 1; i < routeCum.length - 1; i++) {
+            double d = routeCum[i] - pos;
+            if (d > 0 && d < lookAhead) {
+                return 0.5 + 0.5 * (d / lookAhead);
+            }
+        }
+        return 1.0;
+    }
+
+    /** 生成对外发布的路线状态快照（含 ETA） */
+    private MockState routeState() {
+        double remain = Math.max(0, routeTotal - routePos);
+        long eta = effectiveSpeedMps > 0.05 ? (long) Math.ceil(remain / effectiveSpeedMps) : -1;
+        return MockState.route(latitude, longitude, routePercent(), remain, eta,
+                effectiveSpeedMps, routeProgressText());
+    }
+
+    /** 根据 routePos 计算当前 lat/lng 与航向 */
+    private void placeOnRoute() {
+        int i = 1;
+        while (i < routeCum.length - 1 && routeCum[i] < routePos) {
+            i++;
+        }
+        double segStart = routeCum[i - 1];
+        double segEnd = routeCum[i];
+        double segLen = Math.max(1e-6, segEnd - segStart);
+        double t = Math.max(0, Math.min(1, (routePos - segStart) / segLen));
+        latitude = routeLat[i - 1] + (routeLat[i] - routeLat[i - 1]) * t;
+        longitude = routeLng[i - 1] + (routeLng[i] - routeLng[i - 1]) * t;
+        float b = (float) bearingDeg(routeLat[i - 1], routeLng[i - 1], routeLat[i], routeLng[i]);
+        routeBearing = routeReverse ? (b + 180f) % 360f : b;
+    }
+
+    /** 单次模式终点：把最终坐标也写进 Provider（injectOnce 已 return，这里补一发） */
+    private void injectFinalShot() {
+        try {
+            Location location = new Location("gps");
+            location.setLatitude(Coord.truncate(latitude, decimals));
+            location.setLongitude(Coord.truncate(longitude, decimals));
+            location.setAltitude(altitude);
+            location.setAccuracy(accuracy);
+            location.setBearing(routeBearing);
+            location.setSpeed(0f);
+            location.setTime(System.currentTimeMillis());
+            location.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+            if (Build.VERSION.SDK_INT >= 29) {
+                location.setElapsedRealtimeUncertaintyNanos(0.0d);
+            }
+            Bundle extras = new Bundle();
+            extras.putInt("satellites", 7);
+            extras.putInt("locationType", 7);
+            extras.putInt("LM-YXD", 1);
+            location.setExtras(extras);
+            if (Build.VERSION.SDK_INT >= 31) {
+                location.setMock(false);
+            }
+            for (String name : PROVIDERS) {
+                locationManager.setTestProviderLocation(name, location);
+            }
+        } catch (Throwable ignore) {
+            // 忽略
+        }
+    }
+
+    private int routePercent() {
+        if (routeTotal <= 0) {
+            return 0;
+        }
+        return (int) Math.max(0, Math.min(100, Math.round(routePos / routeTotal * 100.0)));
+    }
+
+    private String routeProgressText() {
+        if (routeFinished) {
+            return String.format(Locale.US, "%s 单次 · 已到达终点（定位保持在终点） · %.6f, %.6f",
+                    routeModeName, latitude, longitude);
+        }
+        double remain = Math.max(0, routeTotal - routePos);
+        String loopName = loopMode == LOOP_PINGPONG ? "往返" : loopMode == LOOP_ONCE ? "单次" : "循环";
+        return String.format(Locale.US, "%s %s · %.0f km/h · %d%% · 剩余 %s · %.6f, %.6f",
+                routeModeName, loopName, effectiveSpeedMps * 3.6, routePercent(), fmtKm(remain), latitude, longitude);
+    }
+
+    private static String fmtKm(double meters) {
+        if (meters >= 1000) {
+            return String.format(Locale.US, "%.1f km", meters / 1000.0);
+        }
+        return String.format(Locale.US, "%.0f m", meters);
+    }
+
+    /** 两点间航向角（0~360，正北为 0） */
+    static double bearingDeg(double lat1, double lng1, double lat2, double lng2) {
+        double p1 = Math.toRadians(lat1);
+        double p2 = Math.toRadians(lat2);
+        double dl = Math.toRadians(lng2 - lng1);
+        double y = Math.sin(dl) * Math.cos(p2);
+        double x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+        double deg = Math.toDegrees(Math.atan2(y, x));
+        return (deg + 360.0) % 360.0;
+    }
+
+    // ---------------------------------------------------------------- 悬浮窗
+
+    private void showOverlay() {
+        if (windowManager == null || overlayView != null) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) {
+            return;
+        }
+        try {
+            overlayView = LayoutInflater.from(this).inflate(R.layout.floating_panel, null);
+            overlayText = (TextView) overlayView.findViewById(R.id.floatText);
+            overlayText.setText(String.format(Locale.US, "模拟中 %.6f, %.6f", latitude, longitude));
+
+            int type = Build.VERSION.SDK_INT >= 26
+                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    : WindowManager.LayoutParams.TYPE_PHONE;
+
+            overlayParams = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    type,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
+            overlayParams.gravity = Gravity.TOP | Gravity.START;
+            // 默认贴右下角，避开输入框和开始/停止按钮；用户拖过则沿用上次位置
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            int screenH = getResources().getDisplayMetrics().heightPixels;
+            overlayParams.x = lastOverlayX >= 0 ? lastOverlayX : Math.max(24, screenW - 570);
+            overlayParams.y = lastOverlayY >= 0 ? lastOverlayY : Math.max(240, screenH - 300);
+
+            Button stop = (Button) overlayView.findViewById(R.id.floatStop);
+            stop.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    stopMockInternal(true);
+                }
+            });
+            Button close = (Button) overlayView.findViewById(R.id.floatClose);
+            close.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    stopMockInternal(true);
+                }
+            });
+
+            overlayView.setOnTouchListener(new View.OnTouchListener() {
+                private float downX;
+                private float downY;
+                private int startX;
+                private int startY;
+
+                @Override
+                public boolean onTouch(View v, MotionEvent event) {
+                    int screenW = getResources().getDisplayMetrics().widthPixels;
+                    int screenH = getResources().getDisplayMetrics().heightPixels;
+                    int vw = Math.max(1, overlayView.getWidth());
+                    int vh = Math.max(1, overlayView.getHeight());
+                    switch (event.getAction()) {
+                        case MotionEvent.ACTION_DOWN:
+                            downX = event.getRawX();
+                            downY = event.getRawY();
+                            startX = overlayParams.x;
+                            startY = overlayParams.y;
+                            return true;
+                        case MotionEvent.ACTION_MOVE:
+                            // 拖动全程夹在屏幕内，不允许拖出屏幕
+                            overlayParams.x = Math.max(0, Math.min(screenW - vw,
+                                    (int) (startX + event.getRawX() - downX)));
+                            overlayParams.y = Math.max(0, Math.min(screenH - vh,
+                                    (int) (startY + event.getRawY() - downY)));
+                            lastOverlayX = overlayParams.x;
+                            lastOverlayY = overlayParams.y;
+                            try {
+                                windowManager.updateViewLayout(overlayView, overlayParams);
+                            } catch (Throwable ignore) {
+                                // 忽略
+                            }
+                            return true;
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            // 松手贴边：X 吸附到左/右边缘，Y 保持在屏幕内
+                            overlayParams.x = (startX + event.getRawX() - downX) + vw / 2f < screenW / 2f
+                                    ? 0 : screenW - vw;
+                            overlayParams.y = Math.max(0, Math.min(screenH - vh, overlayParams.y));
+                            lastOverlayX = overlayParams.x;
+                            lastOverlayY = overlayParams.y;
+                            try {
+                                windowManager.updateViewLayout(overlayView, overlayParams);
+                            } catch (Throwable ignore) {
+                                // 忽略
+                            }
+                            return true;
+                        default:
+                            return false;
+                    }
+                }
+            });
+
+            windowManager.addView(overlayView, overlayParams);
+        } catch (Throwable t) {
+            Log.w(TAG, "overlay failed", t);
+            overlayView = null;
+            overlayText = null;
+        }
+    }
+
+    private void hideOverlay() {
+        if (overlayView != null && windowManager != null) {
+            try {
+                windowManager.removeView(overlayView);
+            } catch (Throwable ignore) {
+                // 忽略
+            }
+        }
+        overlayView = null;
+        overlayText = null;
+    }
+
+    // ---------------------------------------------------------------- 通知
+
+    private void createChannel() {
+        if (Build.VERSION.SDK_INT < 26) {
+            return;
+        }
+        android.app.NotificationManager nm =
+                (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        android.app.NotificationChannel channel = new android.app.NotificationChannel(
+                CHANNEL_ID, "模拟定位", android.app.NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription("模拟定位运行状态");
+        nm.createNotificationChannel(channel);
+    }
+
+    private android.app.Notification buildNotification(String text) {
+        android.app.Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new android.app.Notification.Builder(this, CHANNEL_ID)
+                : new android.app.Notification.Builder(this);
+
+        android.content.Intent stopIntent = new android.content.Intent(this, MockService.class);
+        stopIntent.setAction(ACTION_STOP);
+        android.app.PendingIntent stopPending = android.app.PendingIntent.getService(
+                this, 1, stopIntent,
+                Build.VERSION.SDK_INT >= 23
+                        ? android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE
+                        : android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+
+        android.content.Intent openIntent = new android.content.Intent(this, MainActivity.class);
+        openIntent.setFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        android.app.PendingIntent openPending = android.app.PendingIntent.getActivity(
+                this, 2, openIntent,
+                Build.VERSION.SDK_INT >= 23
+                        ? android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE
+                        : android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+
+        builder.setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setContentTitle("定位模拟器")
+                .setContentText(text)
+                .setOngoing(true)
+                .setContentIntent(openPending)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", stopPending);
+        return builder.build();
+    }
+
+    private void updateNotification(String text) {
+        try {
+            android.app.NotificationManager nm =
+                    (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            nm.notify(NOTIFICATION_ID, buildNotification(text));
+        } catch (Throwable ignore) {
+            // 忽略
+        }
+    }
+
+    private void startForegroundSafely(android.app.Notification notification) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+    }
+}
