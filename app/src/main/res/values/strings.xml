@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">定位模拟器</string>
+    <string name="hint_lat">纬度，如 30.3268</string>
+    <string name="hint_lng">经度，如 112.2410</string>
+    <string name="hint_alt">海拔（米）</string>
+    <string name="hint_acc">精度（米）</string>
+    <string name="label_coord">输入坐标系</string>
+    <string name="label_decimals">坐标小数位</string>
+    <string name="label_radius">随机半径</string>
+    <string name="label_interval">刷新间隔</string>
+    <string name="btn_start">开始模拟</string>
+    <string name="btn_stop">停止</string>
+    <string name="btn_paste">粘贴坐标</string>
+    <string name="btn_save">收藏当前点</string>
+    <string name="btn_overlay">悬浮窗权限</string>
+    <string name="btn_dev">模拟位置设置</string>
+    <string name="btn_map">打开地图选址（支持离线包）</string>
+    <string name="status_idle">未运行</string>
+    <string name="tip">使用前需在「开发者选项 → 选择模拟位置信息应用」中选中本应用；Android 12+ 会自动抹掉系统的模拟位置标记。</string>
+    <string name="prompt_scene">选择模拟模板</string>
+</resources>

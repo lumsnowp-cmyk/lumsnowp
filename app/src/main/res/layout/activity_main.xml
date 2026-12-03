@@ -409,6 +409,7 @@
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
 
@@ -416,18 +417,102 @@
                                 android:id="@+id/spRouteLoop"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:layout_weight="1" />
+                                android:layout_weight="1.5" />
 
                             <CheckBox
                                 android:id="@+id/cbSnapRoad"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="8dp"
+                                android:layout_marginStart="4dp"
                                 android:checked="true"
+                                android:minWidth="0dp"
+                                android:paddingStart="2dp"
+                                android:paddingEnd="2dp"
                                 android:text="沿道路"
                                 android:textColor="#374151"
                                 android:textSize="13sp" />
                         </LinearLayout>
+
+                        <!-- 1.9.9：往返模式的折返次数步进器，仅「往返」时显示 -->
+                        <LinearLayout
+                            android:id="@+id/boxFoldCount"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_chip_soft"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingStart="12dp"
+                            android:paddingTop="6dp"
+                            android:paddingEnd="8dp"
+                            android:paddingBottom="6dp"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="折返次数"
+                                android:textColor="#374151"
+                                android:textSize="13sp" />
+
+                            <Button
+                                android:id="@+id/btnFoldMinus"
+                                android:layout_width="44dp"
+                                android:layout_height="40dp"
+                                android:background="@drawable/bg_btn_secondary"
+                                android:minWidth="0dp"
+                                android:padding="0dp"
+                                android:stateListAnimator="@null"
+                                android:text="−"
+                                android:textColor="#1565C0"
+                                android:textSize="20sp"
+                                android:textStyle="bold" />
+
+                            <EditText
+                                android:id="@+id/etLoopCount"
+                                android:layout_width="58dp"
+                                android:layout_height="40dp"
+                                android:layout_marginStart="6dp"
+                                android:layout_marginEnd="6dp"
+                                android:gravity="center"
+                                android:inputType="number"
+                                android:maxLength="3"
+                                android:singleLine="true"
+                                android:text="3"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnFoldPlus"
+                                android:layout_width="44dp"
+                                android:layout_height="40dp"
+                                android:background="@drawable/bg_btn_secondary"
+                                android:minWidth="0dp"
+                                android:padding="0dp"
+                                android:stateListAnimator="@null"
+                                android:text="+"
+                                android:textColor="#1565C0"
+                                android:textSize="20sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:text="次"
+                                android:textColor="#374151"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvLoopHint"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="循环：起点 ⇄ 终点一直来回走，不停"
+                            android:textColor="#9CA3AF"
+                            android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnRouteView"
@@ -463,6 +548,37 @@
                             android:text="☆ 收藏这条路线（可改备注）"
                             android:textColor="#2E7D32"
                             android:textSize="12sp" />
+
+                        <!-- 1.9.10：GPX 导出/导入上移到首屏可见，不再需要滚动 -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnGpxExport"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_btn_secondary"
+                                android:stateListAnimator="@null"
+                                android:text="导出 GPX"
+                                android:textColor="@color/accent_blue"
+                                android:textSize="12sp" />
+
+                            <Button
+                                android:id="@+id/btnGpxImport"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginStart="8dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_btn_secondary"
+                                android:stateListAnimator="@null"
+                                android:text="导入 GPX/KML"
+                                android:textColor="@color/accent_blue"
+                                android:textSize="12sp" />
+                        </LinearLayout>
                     </LinearLayout>
 
                     <LinearLayout
@@ -475,7 +591,7 @@
 
                         <TextView
                             style="@style/SectionTitle"
-                            android:text="场景模板与路线文件" />
+                            android:text="场景模板与路由服务" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -495,7 +611,9 @@
                                 android:id="@+id/spScene"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:layout_weight="1" />
+                                android:layout_weight="1"
+                                android:prompt="@string/prompt_scene"
+                                android:spinnerMode="dialog" />
                         </LinearLayout>
 
                         <TextView
@@ -574,36 +692,6 @@
                                 android:text="清空缓存"
                                 android:textColor="@color/accent_blue"
                                 android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:orientation="horizontal">
-
-                            <Button
-                                android:id="@+id/btnGpxExport"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_btn_secondary"
-                                android:stateListAnimator="@null"
-                                android:text="导出 GPX"
-                                android:textColor="@color/accent_blue"
-                                android:textSize="12sp" />
-
-                            <Button
-                                android:id="@+id/btnGpxImport"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginStart="8dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_btn_secondary"
-                                android:stateListAnimator="@null"
-                                android:text="导入 GPX/KML"
-                                android:textColor="@color/accent_blue"
-                                android:textSize="12sp" />
                         </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 1.9.9：浅灰圆角小卡片（折返次数设置条） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#F3F4F6" />
+    <corners android:radius="10dp" />
+</shape>

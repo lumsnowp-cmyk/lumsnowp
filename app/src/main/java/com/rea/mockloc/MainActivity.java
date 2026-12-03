@@ -310,8 +310,62 @@ public class MainActivity extends Activity {
         etSpeed = (EditText) findViewById(R.id.etSpeed);
         cbSnapRoad = (CheckBox) findViewById(R.id.cbSnapRoad);
         bind(spRouteMode, ROUTE_MODE_NAMES);
-        bind(spRouteLoop, new String[]{"循环（回到起点）", "往返（到头折返）", "单次（到终点停止）"});
+        bind(spRouteLoop, new String[]{"循环（来回走）", "往返（折返 N 次）", "单次（到终点停）"});
         etSpeed.setText(ROUTE_SPEED_DEFAULTS[0]);
+        // 1.9.9：折返次数仅在「往返」模式显示
+        spRouteLoop.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                updateLoopUi(position);
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        updateLoopUi(spRouteLoop.getSelectedItemPosition());
+
+        // 1.9.9：折返次数步进器 + 输入联动
+        Button btnMinus = (Button) findViewById(R.id.btnFoldMinus);
+        Button btnPlus = (Button) findViewById(R.id.btnFoldPlus);
+        if (btnMinus != null) {
+            btnMinus.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    stepFoldCount(-1);
+                }
+            });
+        }
+        if (btnPlus != null) {
+            btnPlus.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    stepFoldCount(1);
+                }
+            });
+        }
+        EditText etFold = (EditText) findViewById(R.id.etLoopCount);
+        if (etFold != null) {
+            etFold.addTextChangedListener(new android.text.TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int st, int c, int a) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence s, int st, int b, int c) {
+                }
+
+                @Override
+                public void afterTextChanged(android.text.Editable s) {
+                    TextView hint = (TextView) findViewById(R.id.tvLoopHint);
+                    if (hint != null && spRouteLoop.getSelectedItemPosition() == MockService.LOOP_PINGPONG) {
+                        int n = readFoldCount();
+                        hint.setText("往返：起点 ⇄ 终点来回走 " + n + " 趟（共 " + (n * 2)
+                                + " 个单程），走完停在起点");
+                    }
+                }
+            });
+        }
         spRouteMode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             private boolean first = true;
 
@@ -322,6 +376,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 etSpeed.setText(ROUTE_SPEED_DEFAULTS[position]);
+                updateRouteEta();
             }
 
             @Override
@@ -716,7 +771,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------- 初始化
 
     private void setupSpinners() {
-        String[] coords = {"GCJ-02（高德/腾讯）", "WGS84（GPS 原始）", "BD-09（百度）"};
+        String[] coords = {"GCJ-02（高德）", "WGS84（GPS）", "BD-09（百度）"};
         String[] decimals = {"完整", "13 位", "12 位", "11 位", "10 位", "9 位", "8 位", "7 位", "6 位", "5 位", "4 位"};
         String[] radius = {"不开启", "50 米", "100 米", "300 米", "500 米"};
         String[] interval = {"100 ms", "150 ms", "250 ms", "350 ms", "450 ms", "1 s"};
@@ -930,8 +985,16 @@ public class MainActivity extends Activity {
         }
         int mode = (int) parseDouble(p[1], 0);
         int count = p[6].isEmpty() ? 0 : p[6].split(";").length;
+        int loop = (int) parseDouble(p[3], 0);
+        String tail = "";
+        if (loop == MockService.LOOP_PINGPONG) {
+            String fold = p.length >= 8 ? p[7] : "3";
+            tail = "  ·  折返 " + fold + " 次";
+        } else if (loop == MockService.LOOP_ONCE) {
+            tail = "  ·  单次";
+        }
         return ROUTE_MODE_NAMES[Math.max(0, Math.min(2, mode))] + "  ·  " + count + " 个点  ·  "
-                + p[2] + " km/h  ·  " + ((int) parseDouble(p[4], 0) == 1 ? "沿道路" : "直线");
+                + p[2] + " km/h  ·  " + ((int) parseDouble(p[4], 0) == 1 ? "沿道路" : "直线") + tail;
     }
 
     /** 位置记录 → 主界面输入框 */
@@ -955,7 +1018,7 @@ public class MainActivity extends Activity {
         setStatus("已载入位置：" + p[0]);
     }
 
-    /** 路线记录 → 主界面路线参数（name|mode|speed|loop|snap|crs|pts） */
+    /** 路线记录 → 主界面路线参数（name|mode|speed|loop|snap|crs|pts[|fold]） */
     private void loadRouteRecord(String rec) {
         String[] p = rec.split("\\|", -1);
         if (p.length < 7) {
@@ -973,6 +1036,14 @@ public class MainActivity extends Activity {
         spRouteMode.setSelection(Math.max(0, Math.min(2, (int) parseDouble(p[1], 0))));
         etSpeed.setText(p[2]);
         spRouteLoop.setSelection(Math.max(0, Math.min(2, (int) parseDouble(p[3], 0))));
+        // 1.9.9：旧记录没有第 8 段，缺省按 3 次
+        if (p.length >= 8) {
+            EditText fc = (EditText) findViewById(R.id.etLoopCount);
+            if (fc != null) {
+                fc.setText(String.valueOf(Math.max(1, (int) parseDouble(p[7], 3))));
+            }
+        }
+        updateLoopUi(spRouteLoop.getSelectedItemPosition());
         cbSnapRoad.setChecked((int) parseDouble(p[4], 0) == 1);
         updateRouteInfo();
         setStatus("已载入路线：" + p[0] + "（" + routePoints.size() + " 个点）");
@@ -1102,7 +1173,8 @@ public class MainActivity extends Activity {
                         }
                         String rec = name + "|" + spRouteMode.getSelectedItemPosition() + "|" + speed
                                 + "|" + spRouteLoop.getSelectedItemPosition() + "|" + (cbSnapRoad.isChecked() ? 1 : 0)
-                                + "|" + (routeGcj ? "gcj" : "wgs") + "|" + pts;
+                                + "|" + (routeGcj ? "gcj" : "wgs") + "|" + pts
+                                + "|" + readFoldCount();
                         routes.add(rec);
                         Prefs.saveRoutes(MainActivity.this, routes);
                         updateFavEntry();
@@ -1298,6 +1370,61 @@ public class MainActivity extends Activity {
         return routeGcj ? Coord.toWgs84(p[0], p[1], Coord.GCJ02) : p;
     }
 
+    /** 1.9.9：循环模式变化时切换折返次数输入与说明文案 */
+    private void updateLoopUi(int loopPos) {
+        View box = findViewById(R.id.boxFoldCount);
+        TextView hint = (TextView) findViewById(R.id.tvLoopHint);
+        if (box != null) {
+            box.setVisibility(loopPos == MockService.LOOP_PINGPONG ? View.VISIBLE : View.GONE);
+        }
+        if (hint != null) {
+            if (loopPos == MockService.LOOP_PINGPONG) {
+                int n = readFoldCount();
+                hint.setText("往返：起点 ⇄ 终点来回走 " + n + " 趟（共 " + (n * 2)
+                        + " 个单程），走完停在起点");
+            } else if (loopPos == MockService.LOOP_ONCE) {
+                hint.setText("单次：从起点走到终点，到达后停在终点继续注入");
+            } else {
+                hint.setText("循环：起点 ⇄ 终点一直来回走，不停");
+            }
+        }
+        updateRouteEta();
+    }
+
+    /** 折返次数：读输入框，非法值回落到 3 */
+    private int readFoldCount() {
+        EditText et = (EditText) findViewById(R.id.etLoopCount);
+        if (et == null) {
+            return 3;
+        }
+        try {
+            int v = Integer.parseInt(et.getText().toString().trim());
+            return Math.max(1, Math.min(999, v));
+        } catch (Exception e) {
+            return 3;
+        }
+    }
+
+    /** 折返次数 ±1：限制 1~999，并同步说明文案 */
+    private void stepFoldCount(int delta) {
+        EditText et = (EditText) findViewById(R.id.etLoopCount);
+        if (et == null) {
+            return;
+        }
+        int v = Math.max(1, Math.min(999, readFoldCount() + delta));
+        et.setText(String.valueOf(v));
+        et.setSelection(et.getText().length());
+        updateLoopUi(spRouteLoop.getSelectedItemPosition());
+    }
+
+    /** 按当前速度与循环模式估算整段行程耗时，显示在路线信息行 */
+    private void updateRouteEta() {
+        if (tvRouteInfo == null) {
+            return;
+        }
+        updateRouteInfo();
+    }
+
     private void applyRoute(double[] lats, double[] lngs, String modeName) {
         if (binder == null) {
             setStatus("服务未连接，请重新点「开始路线模拟」");
@@ -1319,7 +1446,7 @@ public class MainActivity extends Activity {
                 radiusValues[spRadius.getSelectedItemPosition()],
                 intervalValues[spInterval.getSelectedItemPosition()],
                 spRouteLoop.getSelectedItemPosition(),
-                speed, modeName);
+                speed, modeName, readFoldCount());
         if (ok) {
             lastRunning = true;
             // 需求：路线模拟开始后主界面显示行驶路线图——收起面板露出整屏地图，
@@ -1427,8 +1554,18 @@ public class MainActivity extends Activity {
             dist += MapActivity.distanceMeters(routePoints.get(i - 1)[0], routePoints.get(i - 1)[1],
                     routePoints.get(i)[0], routePoints.get(i)[1]);
         }
-        tvRouteInfo.setText(String.format(java.util.Locale.US, "路线：已选 %d 个点 · 直线约 %.1f km",
-                routePoints.size(), dist / 1000.0));
+        int loopPos = spRouteLoop == null ? 0 : spRouteLoop.getSelectedItemPosition();
+        int folds = loopPos == MockService.LOOP_PINGPONG ? readFoldCount() : 0;
+        String legs;
+        if (loopPos == MockService.LOOP_PINGPONG) {
+            legs = String.format(java.util.Locale.US, " · 往返 %d 次", folds);
+        } else if (loopPos == MockService.LOOP_ONCE) {
+            legs = " · 单次";
+        } else {
+            legs = " · 无限循环";
+        }
+        tvRouteInfo.setText(String.format(java.util.Locale.US, "路线：%d 个点 · 直线约 %.1f km%s",
+                routePoints.size(), dist / 1000.0, legs));
     }
 
     private void doStart() {
@@ -1691,6 +1828,7 @@ public class MainActivity extends Activity {
         int i = Math.max(0, Math.min(SCENE_PARAMS.length - 1, index));
         etSpeed.setText(String.valueOf(SCENE_PARAMS[i][0]));
         spRouteLoop.setSelection(SCENE_PARAMS[i][1]);
+        updateLoopUi(SCENE_PARAMS[i][1]);
         MockService.LocalBinder b = binder;
         if (b != null) {
             b.setKinematics(SCENE_PARAMS[i][2] == 1);
@@ -1700,8 +1838,8 @@ public class MainActivity extends Activity {
             String[] notes = {
                     "标准：匀速推进，不模拟加减速",
                     "城市驾驶：起步 3 秒加速 + 转弯减速（32 km/h）",
-                    "日常步行：单次到终点自动停止（5 km/h）",
-                    "骑行：往返 + 起步加速 / 转弯减速（15 km/h）"
+                    "日常步行：低速匀速推进（5 km/h）",
+                    "骑行：起步加速 + 转弯减速（15 km/h）"
             };
             hint.setText(notes[i]);
         }
@@ -1751,7 +1889,7 @@ public class MainActivity extends Activity {
             java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
             fos.write(content.getBytes("UTF-8"));
             fos.close();
-            setStatus("已导出：" + out.getAbsolutePath());
+            setStatus("已导出 GPX：Download/rea-mockloc-route.gpx");
         } catch (Throwable t) {
             setStatus("导出失败：" + t.getClass().getSimpleName());
         }

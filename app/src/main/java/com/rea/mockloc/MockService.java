@@ -64,15 +64,25 @@ public class MockService extends Service {
     private int coordType = Coord.WGS84;
 
     // ---- 路线模式状态 ----
-    public static final int LOOP_CYCLE = 0;     // 到终点后回到起点
-    public static final int LOOP_PINGPONG = 1;  // 往返
-    public static final int LOOP_ONCE = 2;      // 到终点后停止
+    /** 起点终点来回循环（无限次折返） */
+    public static final int LOOP_CYCLE = 0;
+    /** 往返：到头折返，达到设定折返次数后停止 */
+    public static final int LOOP_PINGPONG = 1;
+    /** 单次：到终点后停止 */
+    public static final int LOOP_ONCE = 2;
     private boolean routeMode = false;
     private double[] routeLat;      // WGS84 折线顶点
     private double[] routeLng;
     private double[] routeCum;      // 每个顶点处的累计距离（米）
     private double routeTotal;      // 总长度（米）
-    private double routePos;        // 当前位置（米）
+    /** 折线上的位置（米，0..routeTotal）：往复运动时会回退，仅用于插值与显示 */
+    private double routePos;
+    /** 累计行进距离（米，单调递增）：往复/折返的唯一推进量，1.9.9 起不再用 routePos 累加 */
+    private double routeTraveled;
+    /** 折返次数目标（往返模式生效；0=无限） */
+    private int foldTarget = 0;
+    /** 已完成的单程数（0→1 为第 1 个单程到终点） */
+    private int legCount = 0;
     private double speedMps;        // 速度（m/s）
     private int loopMode = LOOP_CYCLE;
     private String routeModeName = "路线";
@@ -158,12 +168,13 @@ public class MockService extends Service {
             return service.startMock(lat, lng, alt, acc, decimals, radius, interval, coord);
         }
 
-        /** 沿折线运动；lats/lngs 为 WGS84；speedKmh 为运动速度；loopMode 见 LOOP_* */
+        /** 沿折线运动；lats/lngs 为 WGS84；speedKmh 为运动速度；loopMode 见 LOOP_*；
+         *  foldCount 为往返模式的折返次数（0 或负数按无限处理） */
         public boolean startRoute(double[] lats, double[] lngs, float alt, float acc,
                                   int decimals, double radius, long interval,
-                                  int loopMode, double speedKmh, String modeName) {
+                                  int loopMode, double speedKmh, String modeName, int foldCount) {
             return service.startRoute(lats, lngs, alt, acc, decimals, radius, interval,
-                    loopMode, speedKmh, modeName);
+                    loopMode, speedKmh, modeName, foldCount);
         }
 
         public void stopMock() {
@@ -294,7 +305,7 @@ public class MockService extends Service {
      */
     private boolean startRoute(double[] lats, double[] lngs, float alt, float acc,
                                int dec, double radius, long interval,
-                               int loop, double speedKmh, String modeName) {
+                               int loop, double speedKmh, String modeName, int foldCount) {
         if (lats == null || lngs == null || lats.length < 2) {
             publish(MockState.idle("路线至少需要 2 个点"));
             return false;
@@ -316,8 +327,11 @@ public class MockService extends Service {
         routeCum = cum;
         routeTotal = total;
         routePos = 0;
+        routeTraveled = 0;
+        legCount = 0;
         routeReverse = false;
         routeFinished = false;
+        foldTarget = loop == LOOP_PINGPONG ? Math.max(1, foldCount) : 0;
         routeBearing = (float) bearingDeg(lats[0], lngs[0], lats[1], lngs[1]);
         speedMps = Math.max(0.1, speedKmh / 3.6);
         loopMode = loop;
@@ -497,9 +511,7 @@ public class MockService extends Service {
         final String coordsMsg = String.format(Locale.US, "%.6f, %.6f", latitude, longitude);
         final boolean isRoute = routeMode;
         final int pct = routePercent();
-        final String modeMsg = isRoute
-                ? routeModeName + " " + pct + "%"
-                : "模拟中";
+        final String modeMsg = isRoute ? overlayModeText() : "模拟中";
         if (overlayText != null) {
             overlayText.post(new Runnable() {
                 @Override
@@ -536,7 +548,14 @@ public class MockService extends Service {
 
     // ---------------------------------------------------------------- 路线推进
 
-    /** 按真实流逝时间推进；单次模式到达终点后停在终点继续注入（1.9.2） */
+    /**
+     * 按真实流逝时间推进。
+     * 1.9.9 起用单调的 routeTraveled 做唯一推进量，再按模式映射回折线位置：
+     *  - 循环：起点⇄终点无限来回；
+     *  - 往返：来回，完成设定折返次数后停止；
+     *  - 单次：到终点后停在终点继续注入。
+     * 旧实现把 routePos 压缩回 [0,total] 再累加，导致到终点后被反复弹回终点附近（看起来"停在终点不动"）。
+     */
     private boolean advanceRoute() {
         if (routeFinished) {
             effectiveSpeedMps = 0;
@@ -555,22 +574,42 @@ public class MockService extends Service {
             speed *= ramp * cornerFactor(routePos);
         }
         effectiveSpeedMps = speed;
-        routePos += speed * dt;
+        routeTraveled += speed * dt;
 
-        if (loopMode == LOOP_CYCLE) {
-            if (routeTotal > 0) {
-                routePos = routePos % routeTotal;
+        if (loopMode == LOOP_ONCE) {
+            if (routeTraveled >= routeTotal) {
+                routeTraveled = routeTotal;
+                routePos = routeTotal;
+                routeReverse = false;
+                legCount = 1;
+                routeFinished = true;
+                effectiveSpeedMps = 0;
+                placeOnRoute();
+                injectFinalShot();
+                publish(routeState());
+                updateNotification(routeProgressText());
+                return true;
             }
-        } else if (loopMode == LOOP_PINGPONG) {
-            double span = routeTotal * 2;
-            if (span > 0) {
-                double p = routePos % span;
-                routeReverse = p > routeTotal;
-                routePos = routeReverse ? span - p : p;
-            }
-        } else if (routePos >= routeTotal) {
-            // 单次模式：到达终点后不摘除 Provider，定位保持在终点（1.9.2）
-            routePos = routeTotal;
+            routePos = routeTraveled;
+            routeReverse = false;
+            legCount = 0;
+            placeOnRoute();
+            return true;
+        }
+
+        // 往返（无限循环或指定折返次数）：按三角形波映射
+        double span = routeTotal * 2;
+        double p = routeTraveled % span;
+        routeReverse = p > routeTotal;
+        routePos = routeReverse ? span - p : p;
+        legCount = (int) Math.floor(routeTraveled / routeTotal);
+        // 折返次数＝完整来回次数（每次往返＝2 个单程）
+        int rounds = legCount / 2;
+        if (loopMode == LOOP_PINGPONG && foldTarget > 0 && rounds >= foldTarget) {
+            // 折返次数达标：停在起点（正好走完整数倍的来回）
+            routePos = 0;
+            routeReverse = false;
+            legCount = foldTarget * 2;
             routeFinished = true;
             effectiveSpeedMps = 0;
             placeOnRoute();
@@ -597,10 +636,24 @@ public class MockService extends Service {
 
     /** 生成对外发布的路线状态快照（含 ETA） */
     private MockState routeState() {
-        double remain = Math.max(0, routeTotal - routePos);
-        long eta = effectiveSpeedMps > 0.05 ? (long) Math.ceil(remain / effectiveSpeedMps) : -1;
-        return MockState.route(latitude, longitude, routePercent(), remain, eta,
+        double remain = remainingMeters();
+        long eta = (remain > 0 && effectiveSpeedMps > 0.05)
+                ? (long) Math.ceil(remain / effectiveSpeedMps) : -1;
+        return MockState.route(latitude, longitude, routePercent(), Math.max(0, remain), eta,
                 effectiveSpeedMps, routeProgressText());
+    }
+
+    /** 剩余行程：单次＝到终点；往返＝剩余折返的总里程；循环＝当前单程剩余 */
+    private double remainingMeters() {
+        if (loopMode == LOOP_ONCE) {
+            return Math.max(0, routeTotal - routeTraveled);
+        }
+        if (loopMode == LOOP_PINGPONG && foldTarget > 0) {
+            // 折返次数＝来回次数，总里程＝N × 2 × 单程
+            return Math.max(0, (double) foldTarget * 2 * routeTotal - routeTraveled);
+        }
+        // 无限循环：只有一个单程的剩余量，方向随去/回变化
+        return routeReverse ? routePos : Math.max(0, routeTotal - routePos);
     }
 
     /** 根据 routePos 计算当前 lat/lng 与航向 */
@@ -657,15 +710,50 @@ public class MockService extends Service {
         return (int) Math.max(0, Math.min(100, Math.round(routePos / routeTotal * 100.0)));
     }
 
+    /** 悬浮窗标题：路线模式显示「往返 2/3 · 回程 46%」，定点显示「模拟中」 */
+    private String overlayModeText() {
+        if (!routeMode) {
+            return "模拟中";
+        }
+        if (routeFinished) {
+            return routeModeName + " · 已结束";
+        }
+        if (loopMode == LOOP_PINGPONG && foldTarget > 0) {
+            return String.format(Locale.US, "%s %d/%d %s %d%%", routeModeName,
+                    Math.min(foldTarget, legCount / 2 + 1), foldTarget,
+                    routeReverse ? "回" : "去", routePercent());
+        }
+        if (loopMode == LOOP_ONCE) {
+            return String.format(Locale.US, "%s 单次 %d%%", routeModeName, routePercent());
+        }
+        return String.format(Locale.US, "%s %s %d%%", routeModeName,
+                routeReverse ? "回程" : "去程", routePercent());
+    }
+
     private String routeProgressText() {
         if (routeFinished) {
+            if (loopMode == LOOP_PINGPONG) {
+                return String.format(Locale.US, "%s 往返 %d 次已完成（定位保持在起点） · %.6f, %.6f",
+                        routeModeName, foldTarget, latitude, longitude);
+            }
             return String.format(Locale.US, "%s 单次 · 已到达终点（定位保持在终点） · %.6f, %.6f",
                     routeModeName, latitude, longitude);
         }
-        double remain = Math.max(0, routeTotal - routePos);
-        String loopName = loopMode == LOOP_PINGPONG ? "往返" : loopMode == LOOP_ONCE ? "单次" : "循环";
-        return String.format(Locale.US, "%s %s · %.0f km/h · %d%% · 剩余 %s · %.6f, %.6f",
-                routeModeName, loopName, effectiveSpeedMps * 3.6, routePercent(), fmtKm(remain), latitude, longitude);
+        double remain = remainingMeters();
+        if (loopMode == LOOP_PINGPONG) {
+            int round = Math.min(foldTarget, legCount / 2 + 1);
+            return String.format(Locale.US, "%s 往返 · 第 %d/%d 次 · %s · %.0f km/h · 剩余 %s · %.6f, %.6f",
+                    routeModeName, round, foldTarget,
+                    routeReverse ? "回程" : "去程",
+                    effectiveSpeedMps * 3.6, fmtKm(remain), latitude, longitude);
+        }
+        if (loopMode == LOOP_ONCE) {
+            return String.format(Locale.US, "%s 单次 · %.0f km/h · %d%% · 剩余 %s · %.6f, %.6f",
+                    routeModeName, effectiveSpeedMps * 3.6, routePercent(), fmtKm(remain), latitude, longitude);
+        }
+        return String.format(Locale.US, "%s 循环 · %s · %.0f km/h · %d%% · 剩余 %s · %.6f, %.6f",
+                routeModeName, routeReverse ? "回程" : "去程",
+                effectiveSpeedMps * 3.6, routePercent(), fmtKm(remain), latitude, longitude);
     }
 
     private static String fmtKm(double meters) {
@@ -702,9 +790,7 @@ public class MockService extends Service {
             overlayProgress = (android.widget.ProgressBar) overlayView.findViewById(R.id.floatProgress);
             overlayText.setText(String.format(Locale.US, "%.6f, %.6f", latitude, longitude));
             if (overlayMode != null) {
-                overlayMode.setText(routeMode
-                        ? routeModeName + " " + routePercent() + "%"
-                        : "模拟中");
+                overlayMode.setText(routeMode ? overlayModeText() : "模拟中");
             }
             if (overlayProgress != null) {
                 if (routeMode) {
@@ -748,7 +834,8 @@ public class MockService extends Service {
                 }
             });
 
-            overlayView.setOnTouchListener(new View.OnTouchListener() {
+            // 1.9.10：整卡拖动 + 顶部拖动条，两个入口共用同一监听实例
+            View.OnTouchListener drag = new View.OnTouchListener() {
                 private float downX;
                 private float downY;
                 private int startX;
@@ -799,9 +886,40 @@ public class MockService extends Service {
                             return false;
                     }
                 }
-            });
+            };
+            overlayView.setOnTouchListener(drag);
+            View grip = overlayView.findViewById(R.id.floatGrip);
+            if (grip != null) {
+                grip.setOnTouchListener(drag);
+            }
 
             windowManager.addView(overlayView, overlayParams);
+            // 窗口真实宽度可能大于预设，首次显示后校正一次，避免右侧被裁到屏幕外
+            overlayView.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (overlayView == null || overlayParams == null) {
+                        return;
+                    }
+                    int screenW = getResources().getDisplayMetrics().widthPixels;
+                    int screenH = getResources().getDisplayMetrics().heightPixels;
+                    int vw = overlayView.getWidth();
+                    int vh = overlayView.getHeight();
+                    int x = Math.max(0, Math.min(Math.max(0, screenW - vw), overlayParams.x));
+                    int y = Math.max(0, Math.min(Math.max(0, screenH - vh), overlayParams.y));
+                    if (x != overlayParams.x || y != overlayParams.y) {
+                        overlayParams.x = x;
+                        overlayParams.y = y;
+                        lastOverlayX = x;
+                        lastOverlayY = y;
+                        try {
+                            windowManager.updateViewLayout(overlayView, overlayParams);
+                        } catch (Throwable ignore) {
+                            // 忽略
+                        }
+                    }
+                }
+            });
         } catch (Throwable t) {
             Log.w(TAG, "overlay failed", t);
             overlayView = null;
