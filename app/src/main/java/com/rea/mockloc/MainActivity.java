@@ -98,6 +98,8 @@ public class MainActivity extends Activity {
     private double bW, bS, bE, bN, cLat, cLng;
     private MapActivity.Sub activeSub;
     private static volatile Thread packThread;
+    /** 1.9.14：下一次 onBounds 回调用"刷新"模式（覆盖旧图，含内置瓦片） */
+    private boolean forcePack = false;
 
     /** 1.9.3 在线更新入口与弹窗 */
     private TextView tvUpdate;
@@ -2394,6 +2396,37 @@ public class MainActivity extends Activity {
                 webMap.loadUrl("javascript:reportBounds()");
             }
         });
+        // 1.9.14：长按 = 刷新当前视野（覆盖旧图，包括安装包内置的荆州区域）
+        findViewById(R.id.btnOfflinePack).setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                if (!mapReady) {
+                    setStatus("地图还没准备好");
+                    return true;
+                }
+                if (packThread != null && packThread.isAlive()) {
+                    setStatus("正在下载，请等这一轮结束");
+                    return true;
+                }
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("刷新当前视野地图")
+                        .setMessage("会重新下载当前视野 10–15 级的瓦片，并覆盖本机已保存的旧图"
+                                + "（包括安装包内置的荆州区域）。\n\n"
+                                + "用途：高德底图更新后（新修的路、新建筑）让本机地图跟上。\n"
+                                + "范围越大越慢，建议一次只刷一块区域；有网时地图也会在后台自动追新。")
+                        .setPositiveButton("开始刷新", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int w) {
+                                setStatus("正在获取当前视野…");
+                                webMap.loadUrl("javascript:reportBounds()");
+                                forcePack = true;
+                            }
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+                return true;
+            }
+        });
         updateOfflineInfo();
     }
 
@@ -2404,12 +2437,20 @@ public class MainActivity extends Activity {
         }
         int n = TileCache.count(this);
         long bytes = TileCache.sizeBytes(this);
-        tv.setText(String.format(java.util.Locale.US,
-                "内置荆州区域离线包；本机缓存 %d 张 · %.1f MB", n, bytes / 1048576.0));
+        String meta = TileCache.assetMeta(this);
+        // 1.9.14：把内置包的区域/级别/张数/抓取日期写出来，用户能一眼判断底图有多旧
+        tv.setText(meta == null
+                ? String.format(java.util.Locale.US, "本机缓存 %d 张 · %.1f MB\n长按「下载离线包」可刷新当前视野",
+                n, bytes / 1048576.0)
+                : String.format(java.util.Locale.US,
+                "内置包：%s\n本机缓存：%d 张 · %.1f MB（有网时自动追新，长按「下载离线包」可强制刷新当前视野）",
+                meta, n, bytes / 1048576.0));
     }
 
     /** onBounds 回调（一键下载入口）：按当前视野直接下 10–15 级，不弹菜单 */
     private void startOfflineFromBounds() {
+        boolean force = forcePack;
+        forcePack = false;
         int layer = Prefs.getInt(this, Prefs.KEY_MAP_LAYER, 0);
         if (layer < 0 || layer >= MapActivity.LAYERS.length) {
             layer = 0;
@@ -2432,11 +2473,11 @@ public class MainActivity extends Activity {
             setStatus("当前视野范围太大，请缩小地图后再试");
             return;
         }
-        if (missing == 0) {
+        if (!force && missing == 0) {
             setStatus("当前视野离线包已完整，无需下载");
             return;
         }
-        startPack(zMin, zMax, total, missing);
+        startPack(zMin, zMax, total, force ? total : missing, force);
     }
 
     /** 返回 {total, missing}，任一超过 20000 张返回 {20001, 20001}（复刻 MapActivity 逻辑） */
@@ -2485,8 +2526,8 @@ public class MainActivity extends Activity {
         return (1.0 - Math.log(Math.tan(lr) + 1.0 / Math.cos(lr)) / Math.PI) / 2.0 * n;
     }
 
-    /** 后台线程逐张拉取缺失瓦片，进度写地图状态条 */
-    private void startPack(final int zMin, final int zMax, final int total, final int expected) {
+    /** 后台线程逐张拉取缺失瓦片，进度写地图状态条；force=true 时忽略已有文件整片重下 */
+    private void startPack(final int zMin, final int zMax, final int total, final int expected, final boolean force) {
         final MapActivity.Sub sub = activeSub;
         final android.content.Context ctx = getApplicationContext();
         final int[][] ranges = new int[zMax - zMin + 1][];
@@ -2507,6 +2548,27 @@ public class MainActivity extends Activity {
                             String url = TileCache.fill(sub.url, z, x, y, sub.sub, subIdx++);
                             String lbl = sub.labelUrl == null ? null
                                     : TileCache.fill(sub.labelUrl, z, x, y, sub.labelSub, subIdx++);
+                            if (force) {
+                                // 刷新模式：不看缓存、不看内置，直接重下覆盖
+                                if (TileCache.forceFetchToCache(ctx, url, sub.fallback)) {
+                                    ok++;
+                                }
+                                if (lbl != null) {
+                                    TileCache.forceFetchToCache(ctx, lbl, null);
+                                }
+                                done++;
+                                if (done % 25 == 0) {
+                                    final int d = done;
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            setStatus(String.format(java.util.Locale.US, "%s：%d / %d 张",
+                                                    label, d, expected));
+                                        }
+                                    });
+                                }
+                                continue;
+                            }
                             if (TileCache.isCached(ctx, url) && (lbl == null || TileCache.isCached(ctx, lbl))) {
                                 skipped++;
                                 continue;
@@ -2541,8 +2603,11 @@ public class MainActivity extends Activity {
                         }
                         String msg = doneF == 0
                                 ? label + "：该范围已全部保存，无需下载"
+                                : (force
+                                ? String.format(java.util.Locale.US, "%s刷新完成：重下 %d / %d 张，失败 %d 张，用时 %d s",
+                                label, okF, doneF, doneF - okF, secs)
                                 : String.format(java.util.Locale.US, "%s完成：新下载 %d / %d 张，跳过已保存 %d 张，用时 %d s",
-                                label, okF, doneF, skipF, secs);
+                                label, okF, doneF, skipF, secs));
                         setStatus(msg);
                         Toast.makeText(MainActivity.this, msg, doneF == 0 ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
                         updateOfflineInfo();

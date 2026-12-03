@@ -414,3 +414,12 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build-apk.ps1 -WorkDir D:\REA\wo
 - 改动：`activity_main.xml` 在两行输入框上方各加一行 10sp `#9CA3AF` 标签——「纬度 Latitude」「经度 Longitude」「海拔 米 Altitude」「定位精度 米 Accuracy」，与输入框同 weight、同 start 边距对齐。
 - 说明：海拔 = 注入的 `altitude`（米，默认 30）；定位精度 = 注入的 `accuracy` 水平精度半径（米，默认 1，越大越"不准"）。两者都参与 `startMock` 参数，改完立即生效。
 - 版本 versionCode=30 / versionName=1.9.13；真机确认标签显示正常、按钮未越界。APK 6,371,416 字节，SHA-256 136323E6…30BE。
+
+## 1.17 v1.9.14 内置离线包终于能在真机读到 / 内置图后台自动追新 / 长按强制刷新当前视野（2026-12-03）
+
+- **问题**：用户问「国内地图是否是最新的，不是能更新吗」。实测内置包与线上高德同名瓦片逐字节 SHA-256 完全一致（z15/26613/13492、z15/26610/13490、z14/13306/6746、z13/6653/3373 四张），底图本身没过期；但排查中发现两个结构性缺陷。
+- **缺陷一（严重，属历史一直存在）**：aapt2 在 Windows 上遍历 assets 子目录时把 zip 条目名写成反斜杠（`assets/tiles\amap-rd-15-26613-13492.png`），而 Android 的 `AssetManager` 只认正斜杠，于是 `getAssets().open("tiles/xxx.png")` 在真机上一律抛异常——安装包内置的 1138 张荆州瓦片（5.66 MB）、`index.txt`、`meta.txt` 全部从未被读到过，「内置离线包」实际形同不存在，兜底全靠联网与文件缓存。修法：`build-apk.ps1` 新增 `[2.5/7]` 步骤 `Repair-AssetSeparators`，aapt2 link 之后重建 zip，把所有含反斜杠的条目名改回 `/`（本次修正 1140 个），`resources.arsc` 仍保持 STORED 供 zipalign/安装器 mmap；`TileCache` 另加 `openAsset()` 正/反斜杠双路兜底。
+- **缺陷二**：`serve()` 的优先级是「文件缓存 → 内置包 → 联网」，且 `isCached()` 把内置包也算作已缓存，`startPack` 直接 `skipped++` 跳过，导致内置覆盖区无法通过 App 内按钮更新。修法：命中内置包时立即返回内置图（秒开、无网可用），同时后台 `refreshFromNet()` 静默拉一份线上版本写进文件缓存，下次进入该区域自动命中文件缓存换成新图；同一张瓦片用 `REFRESHING` 集合去重，失败静默不影响显示。
+- **新增「强制刷新当前视野」**：长按「下载离线包」按钮弹确认框（`forceFetchToCache()` 先删旧文件再走 `fetchToCache`，不被 `isCached()` 短路），完成后文案为「刷新完成：重下 x / y 张，失败 z 张，用时 n s」。
+- **信息区改为两行**：`tvOfflineInfo` 显示内置包自述（新文件 `assets/tiles/meta.txt`：`layer=高德路网 / area=荆州城区 / zoom=z10–15 / count=1138 张 / date=抓取于 2026-12-02`）与本机缓存张数/体积，并提示「有网时自动追新，长按「下载离线包」可强制刷新当前视野」。
+- 版本 versionCode=31 / versionName=1.9.14；真机（OPPO PHM110 / Android 15）验证：信息区显示「内置包：高德路网 · 荆州城区 · z10–15 · 1138 张 · 抓取于 2026-12-02」；长按弹「刷新当前视野地图」；开始刷新 → 进度「25 / 182 张」→「刷新完成：重下 182 / 182 张，失败 0 张，用时 13 s」；本机缓存 7846 张 62.1 MB → 7900 张 62.5 MB。APK 6,318,235 字节（重建 zip 后体积下降），SHA-256 0F8333B7C3216694E29B1E0BBF4A01C74103E2F43D474287F6240130A88984F0。
