@@ -151,6 +151,9 @@ public class MainActivity extends Activity {
     private boolean lastRunning = false;
     /** 程序化回填坐标时抑制输入框 watcher，避免地图回传与输入框互相触发 */
     private boolean coordSync = false;
+    /** 1.9.12：程序自己挪图钉时（载入收藏 / 输入框改坐标）产生的 onPick 回传要忽略，
+     *  否则会反写输入框、改坐标系、把状态条改成"已选点"，甚至误触发热更新 */
+    private int selfPick = 0;
 
     private final ServiceConnection conn = new ServiceConnection() {
         @Override
@@ -1005,6 +1008,10 @@ public class MainActivity extends Activity {
         if (p.length < 5) {
             return;
         }
+        // 1.9.12：整段回填都要屏蔽 watcher。原来只 setText 不屏蔽，
+        // 两次 setText 之间（经度已换、纬度还是旧的）会推一个错误图钉，
+        // 还会让地图回调把坐标按错误坐标系反写回去。
+        coordSync = true;
         etLng.setText(p[1]);
         etLat.setText(p[2]);
         etAlt.setText(p[3]);
@@ -1016,11 +1023,16 @@ public class MainActivity extends Activity {
         } catch (Throwable ignore) {
             // 忽略
         }
+        coordSync = false;
         updateCoordHint();
         setStatus("已载入位置：" + p[0]);
         // 1.9.11：载入后把图钉挪到收藏点并把视野带过去，避免地图上留着旧位置的点
         if (mapReady && webMap != null) {
             pushMarkerFromInputs(true);
+        }
+        // 1.9.12：模拟运行中载入收藏，直接把注入点热更新过去（不再依赖 onPick 猜测）
+        if (lastRunning && binder != null) {
+            doStart();
         }
     }
 
@@ -1053,6 +1065,12 @@ public class MainActivity extends Activity {
         cbSnapRoad.setChecked((int) parseDouble(p[4], 0) == 1);
         updateRouteInfo();
         setStatus("已载入路线：" + p[0] + "（" + routePoints.size() + " 个点）");
+        // 1.9.12：载入路线收藏后，把这条折线画到主屏地图并缩放到整条路线，
+        // 否则地图还停在上一处，用户看不到刚点开的路线
+        double[][] w = routePointsWgs84();
+        if (w[0].length >= 2) {
+            setPreview(w[0], w[1], p[0]);
+        }
     }
 
     /** 长按收藏项：改备注 / 删除 */
@@ -1599,6 +1617,12 @@ public class MainActivity extends Activity {
             lastRunning = true;
             setStatus("运行中 · 注入坐标 "
                     + String.format(java.util.Locale.US, "%.6f, %.6f", wgs[0], wgs[1]));
+            // 1.9.12：开始模拟后如果蓝点不在视野里（视野还停在别处），把地图带过去
+            if (mapReady && webMap != null) {
+                double[] d = mapGcj ? Coord.fromWgs84(wgs[0], wgs[1], Coord.GCJ02) : wgs;
+                webMap.loadUrl(String.format(java.util.Locale.US,
+                        "javascript:ensureVisible(%.6f,%.6f)", d[0], d[1]));
+            }
         } else {
             lastRunning = false;
         }
@@ -1957,9 +1981,9 @@ public class MainActivity extends Activity {
         webMap.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                if (mapReady) {
-                    return;
-                }
+                // 1.9.12：不再在第二次加载时直接 return。WebView 被系统回收重建后 JS 上下文已丢失，
+                // 若跳过 init，地图会一片空白且所有 setMarkerAt/setCurrent 都变成空操作。
+                // init 本身已做旧实例清理，重复调用是安全的。
                 mapReady = true;
                 double lat = parseDouble(etLat.getText().toString(), 39.9087);
                 double lng = parseDouble(etLng.getText().toString(), 116.3975);
@@ -2064,10 +2088,14 @@ public class MainActivity extends Activity {
         }
         double[] w = Coord.toWgs84(la, ln, toCoordType(spCoord.getSelectedItemPosition()));
         double[] d = mapGcj ? Coord.fromWgs84(w[0], w[1], Coord.GCJ02) : w;
-        webMap.loadUrl(String.format(java.util.Locale.US,
-                "javascript:setMarkerAt(%.6f,%.6f)", d[0], d[1]));
+        selfPick++;
         if (center) {
-            webMap.loadUrl("javascript:centerOnMarker()");
+            // 1.9.12：放图钉 + 视野归位合成一条 JS，并在布局稳定后由 JS 自己再补一次 setView
+            webMap.loadUrl(String.format(java.util.Locale.US,
+                    "javascript:focusPoint(%.6f,%.6f,0)", d[0], d[1]));
+        } else {
+            webMap.loadUrl(String.format(java.util.Locale.US,
+                    "javascript:setMarkerAt(%.6f,%.6f)", d[0], d[1]));
         }
     }
 
@@ -2539,6 +2567,12 @@ public class MainActivity extends Activity {
                     try {
                         double lat = Double.parseDouble(la);
                         double lng = Double.parseDouble(ln);
+                        // 1.9.12：这是程序自己移动图钉引发的回传（载入收藏 / 改输入框）。
+                        // 输入框已经是用户要的坐标，再用显示坐标反写会改掉坐标系与精度，直接忽略。
+                        if (selfPick > 0) {
+                            selfPick--;
+                            return;
+                        }
                         coordSync = true;
                         etLat.setText(String.format(java.util.Locale.US, "%.6f", lat));
                         etLng.setText(String.format(java.util.Locale.US, "%.6f", lng));

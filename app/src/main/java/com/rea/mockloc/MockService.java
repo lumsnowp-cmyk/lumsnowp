@@ -816,8 +816,11 @@ public class MockService extends Service {
             // 默认贴右下角，避开输入框和开始/停止按钮；用户拖过则沿用上次位置
             int screenW = getResources().getDisplayMetrics().widthPixels;
             int screenH = getResources().getDisplayMetrics().heightPixels;
+            // 1.9.12：底部四栏（定位/模拟路线/收藏夹/模拟参数）不能被悬浮窗压住，
+            // 否则模拟中点「收藏夹」会误触到卡片的「停止」按钮
+            int bottomReserve = Math.max(260, Math.round(screenH * 0.13f));
             overlayParams.x = lastOverlayX >= 0 ? lastOverlayX : Math.max(24, screenW - 570);
-            overlayParams.y = lastOverlayY >= 0 ? lastOverlayY : Math.max(240, screenH - 300);
+            overlayParams.y = lastOverlayY >= 0 ? lastOverlayY : Math.max(240, screenH - bottomReserve - 300);
 
             Button stop = (Button) overlayView.findViewById(R.id.floatStop);
             stop.setOnClickListener(new View.OnClickListener() {
@@ -855,10 +858,10 @@ public class MockService extends Service {
                             startY = overlayParams.y;
                             return true;
                         case MotionEvent.ACTION_MOVE:
-                            // 拖动全程夹在屏幕内，不允许拖出屏幕
+                            // 拖动全程夹在屏幕内，不允许拖出屏幕；底边也不压底部四栏
                             overlayParams.x = Math.max(0, Math.min(screenW - vw,
                                     (int) (startX + event.getRawX() - downX)));
-                            overlayParams.y = Math.max(0, Math.min(screenH - vh,
+                            overlayParams.y = Math.max(0, Math.min(screenH - bottomReserve - vh,
                                     (int) (startY + event.getRawY() - downY)));
                             lastOverlayX = overlayParams.x;
                             lastOverlayY = overlayParams.y;
@@ -873,7 +876,7 @@ public class MockService extends Service {
                             // 松手贴边：X 吸附到左/右边缘，Y 保持在屏幕内
                             overlayParams.x = (startX + event.getRawX() - downX) + vw / 2f < screenW / 2f
                                     ? 0 : screenW - vw;
-                            overlayParams.y = Math.max(0, Math.min(screenH - vh, overlayParams.y));
+                            overlayParams.y = Math.max(0, Math.min(screenH - bottomReserve - vh, overlayParams.y));
                             lastOverlayX = overlayParams.x;
                             lastOverlayY = overlayParams.y;
                             try {
@@ -903,10 +906,12 @@ public class MockService extends Service {
                     }
                     int screenW = getResources().getDisplayMetrics().widthPixels;
                     int screenH = getResources().getDisplayMetrics().heightPixels;
+                    int bottomReserve = Math.max(260, Math.round(screenH * 0.13f));
                     int vw = overlayView.getWidth();
                     int vh = overlayView.getHeight();
                     int x = Math.max(0, Math.min(Math.max(0, screenW - vw), overlayParams.x));
-                    int y = Math.max(0, Math.min(Math.max(0, screenH - vh), overlayParams.y));
+                    // 1.9.12：底边不越过底部四栏，保证 tab 始终可点
+                    int y = Math.max(0, Math.min(Math.max(0, screenH - bottomReserve - vh), overlayParams.y));
                     if (x != overlayParams.x || y != overlayParams.y) {
                         overlayParams.x = x;
                         overlayParams.y = y;

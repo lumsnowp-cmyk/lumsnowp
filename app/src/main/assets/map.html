@@ -116,6 +116,8 @@
   function inHkmt(lat, lng) { return inPolys(HKMT, lat, lng); }
 
   function init(lat, lng, m, layer, specJson, polyJson) {
+    // 1.9.12：WebView 被系统回收后重新加载页面会再走一次 init，先拆掉旧实例，避免"两个地图叠一起"或地图空白
+    if (map) { try { map.remove(); } catch (e) { } map = null; marker = null; realDot = null; realRing = null; currentDot = null; }
     mode = m || 'pick';
     // 每次进页面先清掉上一次残留的模拟点 / 实际点，保证地图上只有一个目标图钉
     resetOverlays();
@@ -267,9 +269,13 @@
     previewMarkers = [];
   }
 
-  /** 主界面面板展开/收起后 WebView 尺寸变化，让 Leaflet 重新测量容器 */
+  /** 主界面面板展开/收起后 WebView 尺寸变化，让 Leaflet 重新测量容器。
+   *  1.9.12：面板切换是异步布局，立刻测一次往往还是旧尺寸，再补两次延时测量。 */
   function mapResize() {
-    if (map) { map.invalidateSize(); }
+    if (!map) { return; }
+    map.invalidateSize();
+    setTimeout(function () { if (map) { map.invalidateSize(); } }, 80);
+    setTimeout(function () { if (map) { map.invalidateSize(); } }, 240);
   }
 
   /** 服务每 0.5 s 推一次当前注入位置（GCJ-02）：蓝点 + 呼吸光环 + 「模拟」标签 */
@@ -406,6 +412,31 @@
    *  地图上会留着"上一个位置"的旧图钉，和模拟点、实际点混在一起。 */
   function setMarkerAt(lat, lng) {
     if (mode === 'pick' || mode === 'home') setMarker(L.latLng(lat, lng));
+  }
+
+  /** 1.9.12：把图钉放到指定点并把视野带过去（一条 JS 调用完成，避免两条 loadUrl 竞争）。
+   *  面板切换会让 WebView 尺寸变化，所以布局稳定后再补一次 setView，保证点真的落在屏幕中间。 */
+  function focusPoint(lat, lng, z) {
+    if (!map) { return; }
+    map.invalidateSize();
+    setMarkerAt(lat, lng);
+    var zoom = (z && z > 0) ? z : Math.max(map.getZoom(), 16);
+    map.setView([lat, lng], zoom, { animate: false });
+    setTimeout(function () {
+      if (!map) { return; }
+      map.invalidateSize();
+      map.setView([lat, lng], zoom, { animate: false });
+    }, 180);
+  }
+
+  /** 1.9.12：点是否已经舒服地落在视野内（留 60px 边距）；不在则居中，不改变缩放 */
+  function ensureVisible(lat, lng) {
+    if (!map) { return; }
+    var p = map.latLngToContainerPoint([lat, lng]);
+    var s = map.getSize();
+    if (p.x < 60 || p.y < 60 || p.x > s.x - 60 || p.y > s.y - 60) {
+      map.setView([lat, lng], Math.max(map.getZoom(), 16), { animate: true });
+    }
   }
 </script>
 </body>

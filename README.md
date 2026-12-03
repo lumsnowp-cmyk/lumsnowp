@@ -397,3 +397,13 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build-apk.ps1 -WorkDir D:\REA\wo
 - **附带修复**：`UpdateManager` 增 `compareVer/cleanVer/num`，`isNewer` 无 versionCode 时逐段比大小（原先只比"是否相同"，导致 1.9.11 高于远端 1.9.10 仍弹更新）。
 - 互通性回归：Python 签发 → Java 验签 16 项全 PASS（验签、设备码绑定、篡改拒绝、大小写/空格容错、有效期换算）；4 条历史 88 位密钥批量升级为 165 位。
 - 版本 versionCode=28 / versionName=1.9.11；真机（OPPO PHM110 / Android 15）验证：冷启动仅橙钉 + 图例、收藏载入平移跟随、三点同屏标签互不混淆、停止模拟蓝点即消、路线模拟起终点与悬浮窗进度正常。APK 6,371,416 字节，SHA-256 C554F844…840A。
+
+## 1.15 v1.9.12 收藏载入后地图跟随 / 模拟与路线同步 / 悬浮窗不再挡底栏（2026-12-03）
+
+- **根因**：「放图钉」与「移动视野」是两条独立 JS 调用（`setMarkerAt` + `centerOnMarker`），面板切换会让 WebView 尺寸变化，Leaflet 仍按旧尺寸投影，视觉上视野没动。新增 `focusPoint(lat,lng,z)`：`invalidateSize` + 放图钉 + `setView(animate:false)` 一次完成，并在 180ms 后补一次 `setView` 保证点落在屏幕中间；`mapResize()` 由单次改为立即 + 80ms + 240ms 三次测量。
+- **坐标被反写**：`loadPointRecord` 的 `setText` 原先未屏蔽 watcher，两次 setText 之间（经度已换、纬度仍旧）会推错误图钉，地图回传又把坐标与坐标系写回输入框。现改为 `coordSync = true` 包裹整段回填；新增 `selfPick` 计数，程序自己移动图钉引发的 `onPick` 直接忽略（不改坐标、不改坐标系、不改状态条）。
+- **模拟中载入收藏**：`loadPointRecord` 末尾在 `lastRunning` 时显式 `doStart()` 热更新注入点，不再依赖 `onPick` 推断；`doStart()` 成功后调 `ensureVisible(lat,lng)`，蓝点不在视野内才居中。
+- **路线收藏**：`loadRouteRecord` 末尾 `setPreview(routePointsWgs84())`，主屏地图画出折线 + 起/终标记并 `fitBounds`，同时出现「查看路线」。
+- **WebView 回收**：`onPageFinished` 去掉 `if (mapReady) return`，每次加载都重新 `init`；`init` 开头 `map.remove()` 并清空 marker/realDot/realRing/currentDot，避免地图空白与后续 JS 空操作。
+- **悬浮窗**：默认 y 由 `screenH - 300` 改为 `screenH - bottomReserve - 300`（`bottomReserve = max(260, 13% 屏高)`），`ACTION_MOVE` / `ACTION_UP` / 首帧校正均按该底界夹紧，底部四栏不再被遮挡（此前模拟中点「收藏夹」会误触卡片「停止」）。
+- 版本 versionCode=29 / versionName=1.9.12；真机（OPPO PHM110 / Android 15）验证：点实际位置后载入收藏跳转正确、20km 远距跳转正确、定点模拟中点收藏蓝点居中且注入热更新不中断、路线收藏载入显示折线与起终点并自动缩放、路线模拟 1/4 回 66% 正常、底栏四栏可点。APK 6,371,416 字节，SHA-256 E94E163E…1F79。

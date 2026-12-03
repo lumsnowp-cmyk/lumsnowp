@@ -680,3 +680,48 @@ versionCode 18 / versionName 1.9.2 / minSdk 21 / targetSdk 33
 - 签名证书 SHA-256 1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64（覆盖安装通过）
 - 管理端 exe 14,853,571 字节；合集 ZIP 6,004,299 字节
 - 已知：图钉与模拟点重合时淡到 0.25（非隐藏），如需更强可见性只调 syncOverlap 阈值/透明度
+
+================================================================================
+第二十八次 2026-12-03 v1.9.12 反馈复现与修复：收藏载入后地图不跟随
+================================================================================
+环境：OPPO PHM110（Android 15，1080×2412，adb 995a270f）；APK 1.9.12 vc29
+
+一、反馈复现
+- 用户：定位后点收藏夹的定位项，地图仍停在之前定位的地方；模拟场景同样要测
+- 1.9.11 复现（临时构建）：点「实际位置」把视野带到 30.3216,112.2750 后，
+  点收藏「南站西停车场」→ 输入框已更新为该点，但地图纹丝不动（绿点仍在屏幕同一像素）
+- 附带发现：模拟运行中点底部「收藏夹」(675,2196) 会误触悬浮窗「停止」，模拟被停（悬浮窗默认 y=2112 压住底栏）
+
+二、根因
+1. 放图钉与居中是两条 JS（setMarkerAt / centerOnMarker）；面板切换改变 WebView 高度，
+   Leaflet 未重测容器，视野看起来不动
+2. loadPointRecord 两次 setText 未屏蔽 watcher，中途以"新经度+旧纬度"推图钉；
+   地图 onPick 再把显示坐标与坐标系反写回输入框
+3. 模拟中依赖 onPick 间接触发 doStart，路径脆弱
+4. loadRouteRecord 只填参数，不在图上画路线
+5. onPageFinished 里 if (mapReady) return —— WebView 被回收重建后不再 init，地图空白且后续 JS 全空操作
+6. 悬浮窗默认位置压住底部四栏
+
+三、修复
+- map.html：新增 focusPoint(lat,lng,z)（invalidateSize + setMarkerAt + setView(false) + 180ms 再 setView）、
+  ensureVisible(lat,lng)（距边缘 <60px 才居中）；mapResize 改为立即 +80ms +240ms；
+  init 开头 map.remove() 并清 marker/realDot/realRing/currentDot
+- MainActivity：新增 selfPick 计数，onPick 首行检查并 return；pushMarkerFromInputs(true) 改调 focusPoint 单条；
+  loadPointRecord 用 coordSync 包裹整段回填、末尾 lastRunning 时 doStart()；
+  loadRouteRecord 末尾 setPreview(routePointsWgs84())；doStart 成功后 ensureVisible；
+  onPageFinished 去掉 mapReady 早退
+- MockService：bottomReserve = max(260, 13% 屏高)，默认 y 与 ACTION_MOVE / ACTION_UP / 首帧校正均夹紧
+
+四、真机回归
+- 实际位置 → 收藏「北站/南站西」：地图跳转、橙钉居中、状态"已载入位置"（不再误显示"已选点"）
+- 远距 20 km（市区→机场）：地图整幅跳转，航站楼可见
+- 定点模拟中（机场）点收藏「北站 停车场」：地图跳回、蓝点居中带「模拟位置」、
+  注入热更新 30.332088,112.245081、悬浮窗同步、模拟不中断
+- 路线：收藏夹→路线收藏→点「路线 1」→ 折线 + 起/终 + 自动缩放 + 「查看路线」按钮；
+  开始路线模拟 → 蓝点沿线移动、悬浮窗"1/4 回 66%"、状态条剩余 1.3km 约 23 秒
+- 悬浮窗默认落到底栏上方，四栏（定位/模拟路线/收藏夹/模拟参数）均可点，不再误触停止
+
+五、产物
+- APK 6,371,416 字节 SHA-256 E94E163E381988D570D2F48F7109A895C2406069EC522F30E6625185A97E1F79
+- 签名证书 SHA-256 1EE23B90…A1B64（未变，覆盖安装通过）
+- ZIP 6,003,827 字节
