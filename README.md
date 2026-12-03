@@ -407,3 +407,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build-apk.ps1 -WorkDir D:\REA\wo
 - **WebView 回收**：`onPageFinished` 去掉 `if (mapReady) return`，每次加载都重新 `init`；`init` 开头 `map.remove()` 并清空 marker/realDot/realRing/currentDot，避免地图空白与后续 JS 空操作。
 - **悬浮窗**：默认 y 由 `screenH - 300` 改为 `screenH - bottomReserve - 300`（`bottomReserve = max(260, 13% 屏高)`），`ACTION_MOVE` / `ACTION_UP` / 首帧校正均按该底界夹紧，底部四栏不再被遮挡（此前模拟中点「收藏夹」会误触卡片「停止」）。
 - 版本 versionCode=29 / versionName=1.9.12；真机（OPPO PHM110 / Android 15）验证：点实际位置后载入收藏跳转正确、20km 远距跳转正确、定点模拟中点收藏蓝点居中且注入热更新不中断、路线收藏载入显示折线与起终点并自动缩放、路线模拟 1/4 回 66% 正常、底栏四栏可点。APK 6,371,416 字节，SHA-256 E94E163E…1F79。
+
+## 1.16 v1.9.13 位置面板四栏加常显标签（2026-12-03）
+
+- 现象：面板第一行纬度/经度、第二行「30」「1」原来只有 `hint`，框内有值后提示消失，看不出是什么。
+- 改动：`activity_main.xml` 在两行输入框上方各加一行 10sp `#9CA3AF` 标签——「纬度 Latitude」「经度 Longitude」「海拔 米 Altitude」「定位精度 米 Accuracy」，与输入框同 weight、同 start 边距对齐。
+- 说明：海拔 = 注入的 `altitude`（米，默认 30）；定位精度 = 注入的 `accuracy` 水平精度半径（米，默认 1，越大越"不准"）。两者都参与 `startMock` 参数，改完立即生效。
+- 版本 versionCode=30 / versionName=1.9.13；真机确认标签显示正常、按钮未越界。APK 6,371,416 字节，SHA-256 136323E6…30BE。
