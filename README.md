@@ -386,3 +386,14 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build-apk.ps1 -WorkDir D:\REA\wo
 - 场景模板说明文案回归纯运动学描述（「标准：匀速推进，不模拟加减速」），不再与循环模式提示的「起点 ⇄ 终点一直来回」重复。
 - 版本 versionCode=27 / versionName=1.9.10；真机验证：循环/往返 1 次（停起点）/单次（停终点）三模式回归通过，拖动条贴边吸附生效，模板弹窗选「骑行」联动速度 15 + 往返模式 + 次数条。APK 6,367,320 字节，SHA-256 A9BDA0B5…73A9。
 
+
+## 1.14 v1.9.11 三套地图图标分离 / 收藏载入根因修复 / 授权管理器接通（2026-12-03）
+
+- **图标体系重做**（`assets/map.html`）：目标点（注入位置/收藏点）改为橙色水滴图钉 `#FF6D00`、26×26、`iconAnchor [13,26]`、`zIndexOffset 300`、可拖动；模拟位置改为蓝色 `#2F7BE8` 圆点 20px + 白心 + `simPulse` 呼吸光环 + 右侧永久 tooltip「模拟位置」；实际位置改为绿色 `#00A870` 圆点 + 同步变绿的精度圈 + 右侧永久 tooltip「实际位置」。主屏（`mode==='home'`）左下新增三色 `#legend` 图例。
+- **「三个点分不清」根因**：`setMarkerAt(lat,lng)` 原先只判断 `mode === 'pick'`，主屏 home 模式调用是空操作，从收藏夹载入后主屏图钉不移动、留着上一个位置的旧图钉，叠加模拟点与实际点即成三个几乎相同的蓝点。现改为 `mode === 'pick' || mode === 'home'`。
+- 新增 `resetOverlays()`（init 清掉残留 realDot/realRing/currentDot）、`hideMarker()`、`syncOverlap()`（`latLngToContainerPoint` 算像素距离，<26px 时图钉 `setOpacity(0.25)` 淡出而非隐藏），`zoomend` 亦调用。
+- `MainActivity`：新增 `coordSync` 字段；`setupMainMap()` 给 `etLat`/`etLng` 挂 `TextWatcher`；新增 `pushMarkerFromInputs(boolean center)`（输入框坐标 → WGS84 → 按 `mapGcj` 换算 → `setMarkerAt`，center 时 `centerOnMarker()`）；`loadPointRecord` 末尾改 `pushMarkerFromInputs(true)`，载入收藏自动平移到收藏点；`MainMapBridge.onPick` 用 `coordSync` 包裹 `setText` 防互相触发。
+- **授权管理器与 App 打通**：桌面原管理器为 1.0.0（ML1，88 位），APK 自 1.9.2 起为 ML2 非对称协议（165 位）。管理端 1.9.11 重建：`license_core.py` 增 `parse_legacy88()`（88/84 位 → `b32decode` → 校验 `ML1|dev16|dur5|kind1|seq8`）；`admin_app.py` 增 `do_upgrade88()` 与 `upgrade88` 接口（读回设备码/时长/类型 → `issue_key` 重签 → 写库 → 旧 key `active=0` → 审计「升级旧密钥」），版本 1.9.11、窗口标题带版本；`ui.html` 头部加「协议 ML2 · 密钥 165 位」pill、工具栏加「⇧ 升级旧密钥」弹窗，改完以原 `_UI_MASK` 异或 + `zlib` 重新加密回 `ui.bin`。App 端 `LicenseCodec.parseKey` 对 88 位密钥给专属提示，`activity_license.xml` hint 改为「ML- 开头 165 位」。
+- **附带修复**：`UpdateManager` 增 `compareVer/cleanVer/num`，`isNewer` 无 versionCode 时逐段比大小（原先只比"是否相同"，导致 1.9.11 高于远端 1.9.10 仍弹更新）。
+- 互通性回归：Python 签发 → Java 验签 16 项全 PASS（验签、设备码绑定、篡改拒绝、大小写/空格容错、有效期换算）；4 条历史 88 位密钥批量升级为 165 位。
+- 版本 versionCode=28 / versionName=1.9.11；真机（OPPO PHM110 / Android 15）验证：冷启动仅橙钉 + 图例、收藏载入平移跟随、三点同屏标签互不混淆、停止模拟蓝点即消、路线模拟起终点与悬浮窗进度正常。APK 6,371,416 字节，SHA-256 C554F844…840A。

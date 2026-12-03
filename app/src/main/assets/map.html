@@ -8,22 +8,58 @@
 <style>
   html, body { margin: 0; padding: 0; height: 100%; background: #e9ecef; overflow: hidden; }
   #map { width: 100%; height: 100%; }
+  /* ===== 图标语义（1.9.11 起三套视觉互不重叠）=====
+     目标点 / 收藏点 = 橙色水滴图钉（尖端指向坐标）
+     模拟当前位置   = 蓝色圆点 + 呼吸光环 + 「模拟」标签
+     实际位置       = 绿色圆点 + 精度圈 + 「实际」标签  */
   .pick-icon { background: none; border: none; }
   .pin {
-    width: 24px; height: 24px; box-sizing: border-box;
-    border-radius: 50% 50% 50% 0; background: #e53935; border: 2px solid #fff;
-    box-shadow: 0 2px 6px rgba(0,0,0,.45); transform: rotate(-45deg); position: relative;
+    width: 26px; height: 26px; box-sizing: border-box;
+    border-radius: 50% 50% 50% 0; background: #FF6D00; border: 2.5px solid #fff;
+    box-shadow: 0 3px 8px rgba(0,0,0,.45); transform: rotate(-45deg); position: relative;
   }
-  .pin:after { content: ''; position: absolute; left: 7px; top: 7px; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
-  /* 主屏模式：模拟点 = 纯圆形蓝点（无箭头） */
+  .pin:after { content: ''; position: absolute; left: 7px; top: 7px; width: 9px; height: 9px; border-radius: 50%; background: #fff; }
+  /* 模拟当前位置：蓝点 + 呼吸光环 */
   .home-icon { background: none; border: none; }
-  .home-wrap { position: relative; width: 20px; height: 20px; }
+  .home-wrap { position: relative; width: 22px; height: 22px; }
+  @keyframes simPulse {
+    0%   { box-shadow: 0 0 0 0 rgba(47,123,232,.55); }
+    70%  { box-shadow: 0 0 0 13px rgba(47,123,232,0); }
+    100% { box-shadow: 0 0 0 0 rgba(47,123,232,0); }
+  }
   .home-wrap .home-dot {
     position: absolute; left: 1px; top: 1px;
-    width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%;
+    width: 20px; height: 20px; box-sizing: border-box; border-radius: 50%;
     background: #2F7BE8; border: 3px solid #fff;
     box-shadow: 0 1px 6px rgba(0,0,0,.4);
+    animation: simPulse 1.9s ease-out infinite;
   }
+  .home-wrap .home-dot:after {
+    content: ''; position: absolute; left: 4px; top: 4px;
+    width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,.95);
+  }
+  /* 标签：贴在点右侧的小胶囊，颜色与图标同色系 */
+  .map-tag {
+    background: rgba(255,255,255,.94); border: 1px solid rgba(0,0,0,.06);
+    box-shadow: 0 1px 4px rgba(0,0,0,.22); border-radius: 7px;
+    font: 600 11px/1.5 -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;
+    padding: 1px 7px; color: #1F2937; white-space: nowrap;
+  }
+  .map-tag.tag-me { color: #00795A; }
+  .map-tag.tag-sim { color: #1D5FC4; }
+  .map-tag:before { display: none !important; }
+  /* 图例（仅主屏） */
+  #legend {
+    position: absolute; left: 10px; bottom: 56px; z-index: 900; display: none;
+    background: rgba(255,255,255,.93); border-radius: 10px; padding: 6px 9px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.16);
+    font: 11px/1.7 -apple-system,'PingFang SC','Microsoft YaHei',sans-serif; color: #374151;
+  }
+  #legend .row { display: flex; align-items: center; gap: 6px; }
+  #legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+  #legend .i-pin { width: 9px; height: 9px; border-radius: 50% 50% 50% 0; background: #FF6D00; border: 1.5px solid #fff; transform: rotate(-45deg); }
+  #legend .i-sim { background: #2F7BE8; border: 2px solid #fff; box-shadow: 0 0 0 2px rgba(47,123,232,.25); }
+  #legend .i-me  { background: #00A870; border: 2px solid #fff; box-shadow: 0 0 0 2px rgba(0,168,112,.25); }
   .num-icon { background: none; border: none; }
   .num {
     width: 28px; height: 28px; box-sizing: border-box; border-radius: 50%;
@@ -32,12 +68,12 @@
     font: bold 14px/24px sans-serif; text-align: center;
   }
   .num.end { background: #2E7D32; }
-  /* 实际位置：蓝点 + 精度圈 */
+  /* 实际位置：绿点 + 精度圈 */
   .me-icon { background: none; border: none; }
   .me {
     width: 20px; height: 20px; box-sizing: border-box; border-radius: 50%;
-    background: #1976D2; border: 3px solid #fff;
-    box-shadow: 0 0 0 2px rgba(25,118,210,.3), 0 1px 4px rgba(0,0,0,.4);
+    background: #00A870; border: 3px solid #fff;
+    box-shadow: 0 0 0 2px rgba(0,168,112,.3), 0 1px 4px rgba(0,0,0,.4);
   }
   .leaflet-control-attribution { font-size: 10px; background: rgba(255,255,255,.75); }
   .leaflet-bottom.leaflet-right { bottom: 4px; }
@@ -45,6 +81,12 @@
 </head>
 <body>
 <div id="map"></div>
+<!-- 主屏图例：三种图标一眼区分（模拟位置 / 实际位置 / 目标点） -->
+<div id="legend">
+  <div class="row"><i class="i-pin"></i>目标点（可拖动）</div>
+  <div class="row"><i class="i-sim"></i>模拟位置</div>
+  <div class="row"><i class="i-me"></i>实际位置</div>
+</div>
 <script src="leaflet.js"></script>
 <script>
   // 图层表 LAYERS 与中国边界 POLYS 都由 Java 在 init() 时下发（单一真源：MapActivity.layerSpecJson / Geo.polygonsJson）
@@ -75,6 +117,10 @@
 
   function init(lat, lng, m, layer, specJson, polyJson) {
     mode = m || 'pick';
+    // 每次进页面先清掉上一次残留的模拟点 / 实际点，保证地图上只有一个目标图钉
+    resetOverlays();
+    var lg = document.getElementById('legend');
+    if (lg) { lg.style.display = (mode === 'home') ? 'block' : 'none'; }
     try { LAYERS = JSON.parse(specJson); } catch (e) { LAYERS = []; }
     try {
       var pj = JSON.parse(polyJson);
@@ -93,6 +139,7 @@
     map.on('moveend', function () { if (LAYERS[layerIndex] && LAYERS[layerIndex].auto) applyRegion(false); });
     // 缩放变化：通知 Java 更新左下角比例尺
     map.on('zoomend', function () {
+      syncOverlap();
       if (window.Android && Android.onZoom && map)
         Android.onZoom(map.getZoom().toFixed(1), map.getCenter().lat.toFixed(6));
     });
@@ -102,43 +149,50 @@
   }
 
   // ---------------------------------------------------------------- 单点选址
+  /** 目标点 / 收藏点：统一用橙色水滴图钉（与模拟蓝点、实际绿点区分） */
   function setMarker(latlng) {
     var la = latlng.lat, ln = latlng.lng;
-    var isHome = (mode === 'home');
     if (!marker) {
       marker = L.marker([la, ln], {
         icon: L.divIcon({
-          className: isHome ? 'home-icon' : 'pick-icon',
-          html: isHome ? '<div class="home-wrap"><div class="home-dot"></div></div>'
-                       : '<div class="pin"></div>',
-          iconSize: isHome ? [20, 20] : [24, 24],
-          iconAnchor: isHome ? [10, 10] : [12, 24]
+          className: 'pick-icon',
+          html: '<div class="pin"></div>',
+          iconSize: [26, 26],
+          iconAnchor: [13, 26]
         }),
-        draggable: true
+        draggable: true,
+        zIndexOffset: 300
       });
       marker.on('dragend', function () { setMarker(marker.getLatLng()); });
       marker.addTo(map);
     } else {
       marker.setLatLng([la, ln]);
     }
+    syncOverlap();
     if (window.Android && Android.onPick) Android.onPick(la.toFixed(6), ln.toFixed(6));
   }
 
   function centerOnMarker() { if (map && marker) map.panTo(marker.getLatLng()); }
 
-  // ---------------------------------------------------------------- 实际位置（蓝点，不影响图钉）
+  // ---------------------------------------------------------------- 实际位置（绿色点，不影响图钉）
   var realDot = null, realRing = null;
   /** Java 换算好当前图层 CRS 后调用：lat/lng 为显示坐标，acc 为精度（米），pan=true 时居中 */
   function locateMe(lat, lng, acc, pan) {
     if (!map) return;
     var r = acc > 0 ? acc : 20;
     if (realRing) { realRing.setLatLng([lat, lng]); realRing.setRadius(r); }
-    else realRing = L.circle([lat, lng], { radius: r, color: '#1976D2', weight: 1, fillColor: '#1976D2', fillOpacity: 0.12 }).addTo(map);
-    if (realDot) realDot.setLatLng([lat, lng]);
-    else realDot = L.marker([lat, lng], {
-      icon: L.divIcon({ className: 'me-icon', html: '<div class="me"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }),
-      zIndexOffset: 500, interactive: false
-    }).addTo(map);
+    else realRing = L.circle([lat, lng], { radius: r, color: '#00A870', weight: 1, fillColor: '#00A870', fillOpacity: 0.12 }).addTo(map);
+    if (realDot) { realDot.setLatLng([lat, lng]); }
+    else {
+      realDot = L.marker([lat, lng], {
+        icon: L.divIcon({ className: 'me-icon', html: '<div class="me"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }),
+        zIndexOffset: 400, interactive: false
+      }).addTo(map);
+      realDot.bindTooltip('实际位置', {
+        permanent: true, direction: 'right', offset: [11, 0],
+        className: 'map-tag tag-me', opacity: 1
+      });
+    }
     if (pan) map.setView([lat, lng], Math.max(map.getZoom(), 16));
   }
 
@@ -218,25 +272,57 @@
     if (map) { map.invalidateSize(); }
   }
 
-  /** 服务每 0.5 s 推一次当前注入位置（GCJ-02） */
-  function setCurrent(lat, lng) {    if (!map) return;
+  /** 服务每 0.5 s 推一次当前注入位置（GCJ-02）：蓝点 + 呼吸光环 + 「模拟」标签 */
+  function setCurrent(lat, lng) {
+    if (!map) return;
     if (!currentDot) {
       currentDot = L.marker([lat, lng], {
         icon: L.divIcon({
           className: 'home-icon',
           html: '<div class="home-wrap"><div class="home-dot"></div></div>',
-          iconSize: [20, 20], iconAnchor: [10, 10]
+          iconSize: [22, 22], iconAnchor: [11, 11]
         }),
-        zIndexOffset: 500, interactive: false
+        zIndexOffset: 200, interactive: false
       }).addTo(map);
+      currentDot.bindTooltip('模拟位置', {
+        permanent: true, direction: 'right', offset: [12, 0],
+        className: 'map-tag tag-sim', opacity: 1
+      });
     } else {
       currentDot.setLatLng([lat, lng]);
     }
+    syncOverlap();
   }
 
   /** 停止模拟时隐藏运行中蓝点 */
   function hideCurrent() {
     if (currentDot) { map.removeLayer(currentDot); currentDot = null; }
+    syncOverlap();
+  }
+
+  /** 目标图钉与模拟蓝点靠得太近（屏幕上 < 26 px）时把图钉淡化，避免两个图标糊成一团；
+   *  留 0.25 的淡影，提示"目标点就在这里，正被模拟点覆盖"，而不是让它凭空消失 */
+  function syncOverlap() {
+    if (!marker) return;
+    if (!currentDot) { marker.setOpacity(1); return; }
+    var a = map.latLngToContainerPoint(marker.getLatLng());
+    var b = map.latLngToContainerPoint(currentDot.getLatLng());
+    var dx = a.x - b.x, dy = a.y - b.y;
+    marker.setOpacity(Math.sqrt(dx * dx + dy * dy) < 26 ? 0.25 : 1);
+  }
+
+  /** 清掉模拟点 / 实际点（页面初始化、切换入口时用） */
+  function resetOverlays() {
+    if (!map) { realDot = null; realRing = null; currentDot = null; return; }
+    if (realDot) { map.removeLayer(realDot); realDot = null; }
+    if (realRing) { map.removeLayer(realRing); realRing = null; }
+    if (currentDot) { map.removeLayer(currentDot); currentDot = null; }
+    if (marker) { marker.setOpacity(1); }
+  }
+
+  /** 清空图钉（切到「实际位置」模式等场景） */
+  function hideMarker() {
+    if (marker) { map.removeLayer(marker); marker = null; }
   }
 
   function centerOnCurrent() { if (map && currentDot) map.panTo(currentDot.getLatLng()); }
@@ -315,8 +401,12 @@
     notifyRoute();
   }
 
-  /** Java 换算好 CRS 后移动单点图钉（会触发 onPick 回传，无害） */
-  function setMarkerAt(lat, lng) { if (mode === 'pick') setMarker(L.latLng(lat, lng)); }
+  /** Java 换算好 CRS 后移动单点图钉（会触发 onPick 回传，无害）
+   *  1.9.11 修复：主屏（home）原来只认 pick 模式，载入收藏后图钉不跟着走，
+   *  地图上会留着"上一个位置"的旧图钉，和模拟点、实际点混在一起。 */
+  function setMarkerAt(lat, lng) {
+    if (mode === 'pick' || mode === 'home') setMarker(L.latLng(lat, lng));
+  }
 </script>
 </body>
 </html>

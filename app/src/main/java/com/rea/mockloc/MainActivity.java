@@ -149,6 +149,8 @@ public class MainActivity extends Activity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean lastRunning = false;
+    /** 程序化回填坐标时抑制输入框 watcher，避免地图回传与输入框互相触发 */
+    private boolean coordSync = false;
 
     private final ServiceConnection conn = new ServiceConnection() {
         @Override
@@ -1016,6 +1018,10 @@ public class MainActivity extends Activity {
         }
         updateCoordHint();
         setStatus("已载入位置：" + p[0]);
+        // 1.9.11：载入后把图钉挪到收藏点并把视野带过去，避免地图上留着旧位置的点
+        if (mapReady && webMap != null) {
+            pushMarkerFromInputs(true);
+        }
     }
 
     /** 路线记录 → 主界面路线参数（name|mode|speed|loop|snap|crs|pts[|fold]） */
@@ -2020,6 +2026,49 @@ public class MainActivity extends Activity {
                 locateRealMain();
             }
         });
+
+        // 1.9.11：手动改经纬度 / 粘贴坐标时，让地图图钉跟着走（原来只有点地图会动）
+        android.text.TextWatcher coordWatcher = new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int st, int c, int a) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int st, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                if (!coordSync) {
+                    pushMarkerFromInputs(false);
+                }
+            }
+        };
+        if (etLat != null) {
+            etLat.addTextChangedListener(coordWatcher);
+        }
+        if (etLng != null) {
+            etLng.addTextChangedListener(coordWatcher);
+        }
+    }
+
+    /** 输入框坐标 → 地图图钉（center=true 时同时把视野移过去） */
+    private void pushMarkerFromInputs(boolean center) {
+        if (!mapReady || webMap == null || etLat == null || etLng == null) {
+            return;
+        }
+        double la = parseDouble(etLat.getText().toString(), Double.NaN);
+        double ln = parseDouble(etLng.getText().toString(), Double.NaN);
+        if (Double.isNaN(la) || Double.isNaN(ln) || Math.abs(la) > 90 || Math.abs(ln) > 180) {
+            return;
+        }
+        double[] w = Coord.toWgs84(la, ln, toCoordType(spCoord.getSelectedItemPosition()));
+        double[] d = mapGcj ? Coord.fromWgs84(w[0], w[1], Coord.GCJ02) : w;
+        webMap.loadUrl(String.format(java.util.Locale.US,
+                "javascript:setMarkerAt(%.6f,%.6f)", d[0], d[1]));
+        if (center) {
+            webMap.loadUrl("javascript:centerOnMarker()");
+        }
     }
 
     /** 主屏切图层：坐标系变化时把输入坐标与蓝点换算到新坐标系 */
@@ -2490,8 +2539,10 @@ public class MainActivity extends Activity {
                     try {
                         double lat = Double.parseDouble(la);
                         double lng = Double.parseDouble(ln);
+                        coordSync = true;
                         etLat.setText(String.format(java.util.Locale.US, "%.6f", lat));
                         etLng.setText(String.format(java.util.Locale.US, "%.6f", lng));
+                        coordSync = false;
                         spCoord.setSelection(mapGcj ? 0 : 1);
                         updateCoordHint();
                         Prefs.saveLastInput(MainActivity.this, etLat.getText().toString(),

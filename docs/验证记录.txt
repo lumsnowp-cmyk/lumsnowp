@@ -625,3 +625,58 @@ versionCode 18 / versionName 1.9.2 / minSdk 21 / targetSdk 33
 - 三模式回归：循环连续折返 / 往返1次停起点 / 单次停终点，均通过。
 - 已知：点击悬浮窗须注意可视区域从屏幕 y≈1929 起（attrs.y 1822 + 状态栏 107），坐标偏上会落到面板上。
 
+
+================================================================================
+第二十七次 2026-12-03 v1.9.11 三图标分离 / 收藏载入根因 / 授权管理器接通
+================================================================================
+环境：OPPO PHM110（Android 15，1080×2412，adb 995a270f）；APK 1.9.11 vc28；管理端 1.9.11（ML2/165）
+
+一、根因定位
+- assets/map.html：setMarkerAt(lat,lng) 仅 if(mode==='pick')，主屏 home 模式调用为空操作
+  → 收藏夹载入后主屏图钉不移动，旧图钉残留 + 模拟点 + 实际点 = 用户所述"三个点分不清"
+- home 模式 setMarker 用 .home-dot 蓝圆点，与 setCurrent 当前注入点图标完全相同；locateMe 实际点同为 #1976D2
+  → 三者视觉无差别
+
+二、修复内容
+- setMarkerAt 增 || mode === 'home'
+- 图标语义：目标点 #FF6D00 水滴钉 26×26 iconAnchor[13,26] zIndexOffset 300 可拖动
+  / 模拟位置 #2F7BE8 20px 圆点+白心+simPulse 光环+右侧永久 tooltip「模拟位置」
+  / 实际位置 #00A870 圆点+同步变绿精度圈+右侧永久 tooltip「实际位置」
+- 新增 #legend 三行图例（仅 home 显示）、resetOverlays()、hideMarker()、syncOverlap()（<26px 图钉 opacity 0.25）
+- MainActivity：coordSync 字段 + etLat/etLng TextWatcher + pushMarkerFromInputs(boolean center)
+  + loadPointRecord 末尾 pushMarkerFromInputs(true) + onPick 加 flag 防互相触发
+- UpdateManager：compareVer/cleanVer/num，isNewer 逐段比大小
+
+三、管理端（1.9.11 / ML2 / 165 位）
+- license_core.parse_legacy88()：88 位或去 ML 的 84 位 → b32decode(k[2:62]) → 校验 ML1|dev16|dur5|kind1|seq8
+  用旧版 vectors.txt 5 条样例（含 **************** 通配）验证全部解析正确
+- admin_app.do_upgrade88()：读回设备码/时长/类型 → issue_key → 写 licenses → 旧 key active=0 → 审计「升级旧密钥」
+- ui.html：头部 pill「APK v1.9.11」+ 新增「协议 ML2 · 密钥 165 位」；工具栏「⇧ 升级旧密钥」+ upgradeModal()
+  页脚"主密钥 master.key"→"签名私钥 内置 · 不落盘"
+- 重新以 _UI_MASK 异或 + zlib 加密回 ui.bin（12905 字节，roundtrip 自检通过）
+- PyInstaller 重建 14,853,571 字节；runtime.log 显示 v1.9.11；截屏确认标题/pill/按钮/页脚文案
+- API 实测（POST /api/call）：overview version=1.9.11 apk=1.9.11；issue 输出 165 位
+  upgrade88（ML9N632Z…B1ZWH5R）输出 165 位，dev=ABCDEFGHJKMNPQRS，kind=临时，dur=24
+- 4 条历史 88 位密钥批量升级全部成功，生成《1.9.11 旧密钥升级清单.txt/.csv》
+
+四、互通性回归（JVM）
+- javac LicenseCodec.java + LicenseMl2Test.java（JDK 25.0.5.0.2+1）
+- Python 现签发绑定 ABCDEFGHJKMNPQRS 的 720h 月卡 → 16 项全 PASS
+  （长度165/前缀ML/验签/字段/永久标记/到期换算/大小写空格容错/篡改拒绝/设备码不匹配拒绝/短密钥拒绝/SPKI 91 字节且稳定）
+- LegacyKeyTest：88 位输入 → 输出"这是旧版授权管理器（v1.0.0，ML1 协议）签发的 88 位密钥 / 本机需要 165 位 ML2 密钥…" PASS
+
+五、真机回归
+- 冷启动：仅橙色图钉 + 三色图例，无残留蓝点
+- 点「实际位置」：绿点 + 精度圈 + 「实际位置」标签，状态条"实际位置 30.321680, 112.275078（±46 m）"
+- 开始模拟：蓝点 + 「模拟位置」标签；缩到 2.0 km 三点同屏互不混淆
+- 停止模拟：蓝点立即消失，被淡化的图钉恢复
+- 收藏夹点「北站 停车场」：地图平移 30.329529,112.250789、图钉跟随、输入框同步、状态条"已选点"
+- 路线：选点页 1/2 编号 + 折线正常；「确定路线」→ 开始路线模拟 → 主屏「起」「终」+ 蓝点移动 + 悬浮窗"去程 40%"
+- 兼容：adb shell am start 报 not exported，改用 monkey -p com.rea.mockloc -c android.intent.category.LAUNCHER 1
+- APK 三次构建大小均 6,371,416 字节，解包核对 assets/map.html 16729→16781 与 0.25 字样确认生效（同大小因 zipalign 4K 对齐）
+
+六、产物
+- APK 6,371,416 字节 SHA-256 C554F844D070C85C72429C4C2E215B848F56566756EB9384854B49963990840A
+- 签名证书 SHA-256 1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64（覆盖安装通过）
+- 管理端 exe 14,853,571 字节；合集 ZIP 6,004,299 字节
+- 已知：图钉与模拟点重合时淡到 0.25（非隐藏），如需更强可见性只调 syncOverlap 阈值/透明度
