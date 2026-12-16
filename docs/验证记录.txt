@@ -756,3 +756,27 @@ versionCode 18 / versionName 1.9.2 / minSdk 21 / targetSdk 33
   · 长按弹窗正常；开始刷新 25 / 182 张 → 刷新完成：重下 182 / 182 张，失败 0 张，用时 13 s
   · 本机缓存 7846 张 62.1 MB → 7900 张 62.5 MB
 - 产物：APK 6,318,235 字节 SHA-256 0F8333B7C3216694E29B1E0BBF4A01C74103E2F43D474287F6240130A88984F0
+
+================================================================================
+第三十一次 2026-12-16 v1.9.15 去/回程分开规划不逆行 + 高德路径规划 + 悬浮窗贴边收起
+================================================================================
+- 反馈：模拟路线是否按道路行驶方向走？循环 A→B、B→A 会不会逆行 / 单行道不能原路返回？
+  并提供了高德 Web 服务 Key，要求接入；另要求「弹窗可以隐藏靠屏幕边上」
+- 查明：placeOnRoute 线性插值、advanceRoute 用三角波(routeReverse)把去程折线倒着走，回程必逆行
+- 改动：
+  · 新增 AmapRouteProvider（v3 driving 支持 waypoints 一次规划 / v3 walking / v4 bicycling 逐段；WGS84↔GCJ-02）
+  · MainActivity.planRoadRoute/planLeg：沿道路时去程 A→B 与回程 B→A 分别规划，拼成闭环折线；
+    规划顺序 高德→OSRM→直线，结果仍走 CachedRouteProvider 缓存（tag amap/base）
+  · MockService 闭环推进：routeClosed/routeSplit，routePos=routeTraveled%routeTotal 始终正向，
+    legCount=floor*2+(routePos>=split?1:0)；isReturnLeg() 统一「去/回」判定；
+    往返 N 次=走 N 圈后停在起点；回程规划失败退回旧三角波不报错
+  · 悬浮窗：floating_panel.xml 改 FrameLayout(卡片+竖把手 floatTab)；松手贴最近边并收起成小把手，
+    点把手展开、可上下拖；OnLayoutChangeListener 按所在侧贴边；新增 bg_float_tab.xml
+  · assets/amap_key.txt 内置 Key（不入库），Prefs 键 amap_key_v19
+- 真机（OPPO PHM110 / Android 15）：
+  · 往返 5 次：logcat RouteCache MISS/PUT 两次（去程 45 点、回程 41 点），状态条/悬浮窗 去程↔回程 正常，地图画闭环
+  · 循环：13:53:04 去程 0% → 13:53:45 回程 66% → 13:53:55 回程 87% → 13:54:05 去程 2%，一圈接一圈
+  · 往返 1 次自然走完：13:56:02「往返 1 次已完成（定位保持在起点）· 30.334513, 112.244373」，悬浮窗「· 已结束」
+  · 悬浮窗：拖左/右边缘→小把手；点把手→展开；点「停止」→悬浮窗消失、服务停止、定位页显示「已停止」
+- 产物：APK 6,326,567 字节 SHA-256 763E314461BF75372D4E780E086D8B603717F84E6810571A99DE0964B96BF97A
+  ZIP 6,170,971 字节（APK + 更新说明）

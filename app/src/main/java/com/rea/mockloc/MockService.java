@@ -87,6 +87,10 @@ public class MockService extends Service {
     private int loopMode = LOOP_CYCLE;
     private String routeModeName = "路线";
     private boolean routeReverse = false;
+    /** 1.9.15：沿道路闭环（去程 A→B 与回程 B→A 为两条独立规划的折线，首尾相接，始终正向推进） */
+    private boolean routeClosed = false;
+    /** 闭环模式下回程段起点在折线上的累计距离（= 去程长度） */
+    private double routeSplit = 0;
     /** 单次路线已到终点：继续在终点注入，不再推进（1.9.2） */
     private boolean routeFinished = false;
     private long lastTickUptime;
@@ -108,6 +112,13 @@ public class MockService extends Service {
     private TextView overlayMode;
     private android.widget.ProgressBar overlayProgress;
     private WindowManager.LayoutParams overlayParams;
+    // 1.9.15：悬浮窗贴边收起
+    private View overlayCard;
+    private View overlayTab;
+    private TextView overlayTabArrow;
+    private boolean overlayCollapsed = false;
+    /** 悬浮窗靠哪一侧：0=左 1=右 */
+    private int overlaySide = 1;
 
     public interface Listener {
         /** 服务是状态的唯一真源，订阅方只读快照（1.7.0） */
@@ -169,12 +180,15 @@ public class MockService extends Service {
         }
 
         /** 沿折线运动；lats/lngs 为 WGS84；speedKmh 为运动速度；loopMode 见 LOOP_*；
-         *  foldCount 为往返模式的折返次数（0 或负数按无限处理） */
+         *  foldCount 为往返模式的折返次数（0 或负数按无限处理）；
+         *  1.9.15：closedLoop=true 表示折线是「去程 + 回程」闭环（每圈已包含一个来回，始终正向走），
+         *  splitMeters 为回程段起点在折线上的累计距离 */
         public boolean startRoute(double[] lats, double[] lngs, float alt, float acc,
                                   int decimals, double radius, long interval,
-                                  int loopMode, double speedKmh, String modeName, int foldCount) {
+                                  int loopMode, double speedKmh, String modeName, int foldCount,
+                                  boolean closedLoop, double splitMeters) {
             return service.startRoute(lats, lngs, alt, acc, decimals, radius, interval,
-                    loopMode, speedKmh, modeName, foldCount);
+                    loopMode, speedKmh, modeName, foldCount, closedLoop, splitMeters);
         }
 
         public void stopMock() {
@@ -305,7 +319,8 @@ public class MockService extends Service {
      */
     private boolean startRoute(double[] lats, double[] lngs, float alt, float acc,
                                int dec, double radius, long interval,
-                               int loop, double speedKmh, String modeName, int foldCount) {
+                               int loop, double speedKmh, String modeName, int foldCount,
+                               boolean closedLoop, double splitMeters) {
         if (lats == null || lngs == null || lats.length < 2) {
             publish(MockState.idle("路线至少需要 2 个点"));
             return false;
@@ -331,6 +346,9 @@ public class MockService extends Service {
         legCount = 0;
         routeReverse = false;
         routeFinished = false;
+        // 1.9.15：闭环只在「循环 / 往返」且折线确实包含去程+回程（split 在 0..total 之间）时生效
+        routeClosed = closedLoop && loop != LOOP_ONCE && splitMeters > 0 && splitMeters < total;
+        routeSplit = routeClosed ? splitMeters : 0;
         foldTarget = loop == LOOP_PINGPONG ? Math.max(1, foldCount) : 0;
         routeBearing = (float) bearingDeg(lats[0], lngs[0], lats[1], lngs[1]);
         speedMps = Math.max(0.1, speedKmh / 3.6);
@@ -597,6 +615,33 @@ public class MockService extends Service {
             return true;
         }
 
+        // 1.9.15：沿道路闭环（去程 + 回程两条独立规划的折线首尾相接）——始终正向推进、不倒退。
+        // 一圈 = 去程 A→B + 回程 B→A；往返 N 次即走 N 圈后停在起点。
+        if (routeClosed) {
+            if (loopMode == LOOP_PINGPONG && foldTarget > 0) {
+                double goal = (double) foldTarget * routeTotal;
+                if (routeTraveled >= goal) {
+                    routeTraveled = goal;
+                    routePos = 0;
+                    routeReverse = false;
+                    legCount = foldTarget * 2;
+                    routeFinished = true;
+                    effectiveSpeedMps = 0;
+                    placeOnRoute();
+                    injectFinalShot();
+                    publish(routeState());
+                    updateNotification(routeProgressText());
+                    return true;
+                }
+            }
+            routePos = routeTraveled % routeTotal;
+            routeReverse = false;
+            legCount = (int) Math.floor(routeTraveled / routeTotal) * 2
+                    + (routePos >= routeSplit ? 1 : 0);
+            placeOnRoute();
+            return true;
+        }
+
         // 往返（无限循环或指定折返次数）：按三角形波映射
         double span = routeTotal * 2;
         double p = routeTraveled % span;
@@ -647,6 +692,13 @@ public class MockService extends Service {
     private double remainingMeters() {
         if (loopMode == LOOP_ONCE) {
             return Math.max(0, routeTotal - routeTraveled);
+        }
+        if (routeClosed) {
+            // 1.9.15 闭环：往返 N 趟＝走 N 圈闭环；循环＝本圈剩余
+            if (loopMode == LOOP_PINGPONG && foldTarget > 0) {
+                return Math.max(0, (double) foldTarget * routeTotal - routeTraveled);
+            }
+            return Math.max(0, routeTotal - routePos);
         }
         if (loopMode == LOOP_PINGPONG && foldTarget > 0) {
             // 折返次数＝来回次数，总里程＝N × 2 × 单程
@@ -710,6 +762,14 @@ public class MockService extends Service {
         return (int) Math.max(0, Math.min(100, Math.round(routePos / routeTotal * 100.0)));
     }
 
+    /** 1.9.15：当前是否处于回程段。闭环模式按去/回分界点判定；三角波模式看 routeReverse */
+    private boolean isReturnLeg() {
+        if (routeClosed) {
+            return routePos >= routeSplit;
+        }
+        return routeReverse;
+    }
+
     /** 悬浮窗标题：路线模式显示「往返 2/3 · 回程 46%」，定点显示「模拟中」 */
     private String overlayModeText() {
         if (!routeMode) {
@@ -721,13 +781,13 @@ public class MockService extends Service {
         if (loopMode == LOOP_PINGPONG && foldTarget > 0) {
             return String.format(Locale.US, "%s %d/%d %s %d%%", routeModeName,
                     Math.min(foldTarget, legCount / 2 + 1), foldTarget,
-                    routeReverse ? "回" : "去", routePercent());
+                    isReturnLeg() ? "回" : "去", routePercent());
         }
         if (loopMode == LOOP_ONCE) {
             return String.format(Locale.US, "%s 单次 %d%%", routeModeName, routePercent());
         }
         return String.format(Locale.US, "%s %s %d%%", routeModeName,
-                routeReverse ? "回程" : "去程", routePercent());
+                isReturnLeg() ? "回程" : "去程", routePercent());
     }
 
     private String routeProgressText() {
@@ -744,7 +804,7 @@ public class MockService extends Service {
             int round = Math.min(foldTarget, legCount / 2 + 1);
             return String.format(Locale.US, "%s 往返 · 第 %d/%d 次 · %s · %.0f km/h · 剩余 %s · %.6f, %.6f",
                     routeModeName, round, foldTarget,
-                    routeReverse ? "回程" : "去程",
+                    isReturnLeg() ? "回程" : "去程",
                     effectiveSpeedMps * 3.6, fmtKm(remain), latitude, longitude);
         }
         if (loopMode == LOOP_ONCE) {
@@ -752,7 +812,7 @@ public class MockService extends Service {
                     routeModeName, effectiveSpeedMps * 3.6, routePercent(), fmtKm(remain), latitude, longitude);
         }
         return String.format(Locale.US, "%s 循环 · %s · %.0f km/h · %d%% · 剩余 %s · %.6f, %.6f",
-                routeModeName, routeReverse ? "回程" : "去程",
+                routeModeName, isReturnLeg() ? "回程" : "去程",
                 effectiveSpeedMps * 3.6, routePercent(), fmtKm(remain), latitude, longitude);
     }
 
@@ -785,9 +845,13 @@ public class MockService extends Service {
         }
         try {
             overlayView = LayoutInflater.from(this).inflate(R.layout.floating_panel, null);
+            overlayCard = overlayView.findViewById(R.id.floatCard);
+            overlayTab = overlayView.findViewById(R.id.floatTab);
+            overlayTabArrow = (TextView) overlayView.findViewById(R.id.floatTabArrow);
             overlayText = (TextView) overlayView.findViewById(R.id.floatText);
             overlayMode = (TextView) overlayView.findViewById(R.id.floatMode);
             overlayProgress = (android.widget.ProgressBar) overlayView.findViewById(R.id.floatProgress);
+            overlayCollapsed = false;
             overlayText.setText(String.format(Locale.US, "%.6f, %.6f", latitude, longitude));
             if (overlayMode != null) {
                 overlayMode.setText(routeMode ? overlayModeText() : "模拟中");
@@ -821,6 +885,7 @@ public class MockService extends Service {
             int bottomReserve = Math.max(260, Math.round(screenH * 0.13f));
             overlayParams.x = lastOverlayX >= 0 ? lastOverlayX : Math.max(24, screenW - 570);
             overlayParams.y = lastOverlayY >= 0 ? lastOverlayY : Math.max(240, screenH - bottomReserve - 300);
+            overlaySide = overlayParams.x + 285 < screenW / 2 ? 0 : 1;
 
             Button stop = (Button) overlayView.findViewById(R.id.floatStop);
             stop.setOnClickListener(new View.OnClickListener() {
@@ -838,6 +903,7 @@ public class MockService extends Service {
             });
 
             // 1.9.10：整卡拖动 + 顶部拖动条，两个入口共用同一监听实例
+            // 1.9.15：松手贴到最近的屏幕边缘后自动收起成边缘小把手（点把手再展开）
             View.OnTouchListener drag = new View.OnTouchListener() {
                 private float downX;
                 private float downY;
@@ -850,6 +916,7 @@ public class MockService extends Service {
                     int screenH = getResources().getDisplayMetrics().heightPixels;
                     int vw = Math.max(1, overlayView.getWidth());
                     int vh = Math.max(1, overlayView.getHeight());
+                    int reserve = Math.max(260, Math.round(screenH * 0.13f));
                     switch (event.getAction()) {
                         case MotionEvent.ACTION_DOWN:
                             downX = event.getRawX();
@@ -861,7 +928,7 @@ public class MockService extends Service {
                             // 拖动全程夹在屏幕内，不允许拖出屏幕；底边也不压底部四栏
                             overlayParams.x = Math.max(0, Math.min(screenW - vw,
                                     (int) (startX + event.getRawX() - downX)));
-                            overlayParams.y = Math.max(0, Math.min(screenH - bottomReserve - vh,
+                            overlayParams.y = Math.max(0, Math.min(screenH - reserve - vh,
                                     (int) (startY + event.getRawY() - downY)));
                             lastOverlayX = overlayParams.x;
                             lastOverlayY = overlayParams.y;
@@ -873,10 +940,11 @@ public class MockService extends Service {
                             return true;
                         case MotionEvent.ACTION_UP:
                         case MotionEvent.ACTION_CANCEL:
-                            // 松手贴边：X 吸附到左/右边缘，Y 保持在屏幕内
-                            overlayParams.x = (startX + event.getRawX() - downX) + vw / 2f < screenW / 2f
-                                    ? 0 : screenW - vw;
-                            overlayParams.y = Math.max(0, Math.min(screenH - bottomReserve - vh, overlayParams.y));
+                            // 松手贴边（左/右），随后收起成边缘把手，不再挡住地图
+                            overlaySide = (startX + event.getRawX() - downX) + vw / 2f < screenW / 2f
+                                    ? 0 : 1;
+                            overlayParams.x = overlaySide == 0 ? 0 : Math.max(0, screenW - vw);
+                            overlayParams.y = Math.max(0, Math.min(screenH - reserve - vh, overlayParams.y));
                             lastOverlayX = overlayParams.x;
                             lastOverlayY = overlayParams.y;
                             try {
@@ -884,17 +952,95 @@ public class MockService extends Service {
                             } catch (Throwable ignore) {
                                 // 忽略
                             }
+                            collapseOverlay();
                             return true;
                         default:
                             return false;
                     }
                 }
             };
-            overlayView.setOnTouchListener(drag);
+            View dragTarget = overlayCard != null ? overlayCard : overlayView;
+            dragTarget.setOnTouchListener(drag);
             View grip = overlayView.findViewById(R.id.floatGrip);
             if (grip != null) {
                 grip.setOnTouchListener(drag);
             }
+
+            // 1.9.15：收起后的贴边把手——上下轻拖可换位置，单击展开回卡片
+            if (overlayTab != null) {
+                overlayTab.setOnTouchListener(new View.OnTouchListener() {
+                    private float downY;
+                    private int startY;
+                    private boolean moved;
+
+                    @Override
+                    public boolean onTouch(View v, MotionEvent event) {
+                        int screenH = getResources().getDisplayMetrics().heightPixels;
+                        int reserve = Math.max(260, Math.round(screenH * 0.13f));
+                        int vh = Math.max(1, overlayView.getHeight());
+                        switch (event.getAction()) {
+                            case MotionEvent.ACTION_DOWN:
+                                downY = event.getRawY();
+                                startY = overlayParams.y;
+                                moved = false;
+                                return true;
+                            case MotionEvent.ACTION_MOVE:
+                                float dy = event.getRawY() - downY;
+                                if (Math.abs(dy) > 8) {
+                                    moved = true;
+                                }
+                                if (moved) {
+                                    overlayParams.y = Math.max(0, Math.min(screenH - reserve - vh,
+                                            (int) (startY + dy)));
+                                    lastOverlayY = overlayParams.y;
+                                    try {
+                                        windowManager.updateViewLayout(overlayView, overlayParams);
+                                    } catch (Throwable ignore) {
+                                        // 忽略
+                                    }
+                                }
+                                return true;
+                            case MotionEvent.ACTION_UP:
+                            case MotionEvent.ACTION_CANCEL:
+                                if (!moved) {
+                                    expandOverlay();
+                                }
+                                return true;
+                            default:
+                                return false;
+                        }
+                    }
+                });
+            }
+
+            // 1.9.15：窗口尺寸变化（展开/收起/首次显示）后，按实际宽度把窗口贴回所在侧的边缘
+            overlayView.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                           int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                    if (overlayView == null || overlayParams == null) {
+                        return;
+                    }
+                    int screenW = getResources().getDisplayMetrics().widthPixels;
+                    int screenH = getResources().getDisplayMetrics().heightPixels;
+                    int reserve = Math.max(260, Math.round(screenH * 0.13f));
+                    int vw = Math.max(1, v.getWidth());
+                    int vh = Math.max(1, v.getHeight());
+                    int x = overlaySide == 0 ? 0 : Math.max(0, screenW - vw);
+                    int y = Math.max(0, Math.min(Math.max(0, screenH - reserve - vh), overlayParams.y));
+                    if (x != overlayParams.x || y != overlayParams.y) {
+                        overlayParams.x = x;
+                        overlayParams.y = y;
+                        lastOverlayX = x;
+                        lastOverlayY = y;
+                        try {
+                            windowManager.updateViewLayout(overlayView, overlayParams);
+                        } catch (Throwable ignore) {
+                            // 忽略
+                        }
+                    }
+                }
+            });
 
             windowManager.addView(overlayView, overlayParams);
             // 窗口真实宽度可能大于预设，首次显示后校正一次，避免右侧被裁到屏幕外
@@ -909,6 +1055,7 @@ public class MockService extends Service {
                     int bottomReserve = Math.max(260, Math.round(screenH * 0.13f));
                     int vw = overlayView.getWidth();
                     int vh = overlayView.getHeight();
+                    overlaySide = overlayParams.x + vw / 2f < screenW / 2f ? 0 : 1;
                     int x = Math.max(0, Math.min(Math.max(0, screenW - vw), overlayParams.x));
                     // 1.9.12：底边不越过底部四栏，保证 tab 始终可点
                     int y = Math.max(0, Math.min(Math.max(0, screenH - bottomReserve - vh), overlayParams.y));
@@ -929,7 +1076,33 @@ public class MockService extends Service {
             Log.w(TAG, "overlay failed", t);
             overlayView = null;
             overlayText = null;
+            overlayCard = null;
+            overlayTab = null;
+            overlayTabArrow = null;
         }
+    }
+
+    /** 1.9.15：把悬浮窗收起成屏幕边缘的小把手（靠哪一侧由 overlaySide 决定，位置由布局回调校正） */
+    private void collapseOverlay() {
+        if (overlayView == null || overlayCard == null || overlayTab == null || overlayCollapsed) {
+            return;
+        }
+        overlayCollapsed = true;
+        overlayCard.setVisibility(View.GONE);
+        overlayTab.setVisibility(View.VISIBLE);
+        if (overlayTabArrow != null) {
+            overlayTabArrow.setText(overlaySide == 0 ? "›" : "‹");
+        }
+    }
+
+    /** 1.9.15：从边缘把手展开回完整悬浮卡片 */
+    private void expandOverlay() {
+        if (overlayView == null || overlayCard == null || overlayTab == null || !overlayCollapsed) {
+            return;
+        }
+        overlayCollapsed = false;
+        overlayTab.setVisibility(View.GONE);
+        overlayCard.setVisibility(View.VISIBLE);
     }
 
     private void hideOverlay() {
@@ -944,6 +1117,10 @@ public class MockService extends Service {
         overlayText = null;
         overlayMode = null;
         overlayProgress = null;
+        overlayCard = null;
+        overlayTab = null;
+        overlayTabArrow = null;
+        overlayCollapsed = false;
     }
 
     // ---------------------------------------------------------------- 通知

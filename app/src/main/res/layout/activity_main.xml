@@ -679,7 +679,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
-                            android:text="路由服务（留空 = 公共 OSRM；可填自建 OSRM 地址）"
+                            android:text="沿道路规划：优先高德（已内置 Key），失败自动改用 OSRM；下方可填自建 OSRM 地址（留空用公共 OSRM）"
                             android:textColor="@color/text_secondary"
                             android:textSize="12sp" />
 

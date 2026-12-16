@@ -331,6 +331,13 @@ public class MainActivity extends Activity {
             }
         });
         updateLoopUi(spRouteLoop.getSelectedItemPosition());
+        // 1.9.15：勾选「沿道路」时提示去/回程分别规划（不逆行）
+        cbSnapRoad.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                updateLoopUi(spRouteLoop.getSelectedItemPosition());
+            }
+        });
 
         // 1.9.9：折返次数步进器 + 输入联动
         Button btnMinus = (Button) findViewById(R.id.btnFoldMinus);
@@ -1323,12 +1330,12 @@ public class MainActivity extends Activity {
         int mode = spRouteMode.getSelectedItemPosition();
         String modeName = ROUTE_MODE_NAMES[Math.max(0, Math.min(ROUTE_MODE_NAMES.length - 1, mode))];
         if (cbSnapRoad.isChecked()) {
-            planWithOsrm(mode, modeName);
+            planRoadRoute(mode, modeName);
             return;
         }
         double[][] wgs = routePointsWgs84();
         setPreview(wgs[0], wgs[1], modeName + "·直线");
-        applyRoute(wgs[0], wgs[1], modeName);
+        applyRoute(wgs[0], wgs[1], modeName, false, 0);
     }
 
     /** 记住最近一条路线（WGS84），供「查看已规划路线」随时打开；同时在主界面地图画出行驶路线 */
@@ -1404,14 +1411,24 @@ public class MainActivity extends Activity {
             box.setVisibility(loopPos == MockService.LOOP_PINGPONG ? View.VISIBLE : View.GONE);
         }
         if (hint != null) {
+            boolean road = cbSnapRoad != null && cbSnapRoad.isChecked();
             if (loopPos == MockService.LOOP_PINGPONG) {
                 int n = readFoldCount();
-                hint.setText("往返：起点 ⇄ 终点来回走 " + n + " 趟（共 " + (n * 2)
-                        + " 个单程），走完停在起点");
+                if (road) {
+                    hint.setText("往返：去程 A→B、回程 B→A 分别沿道路规划（不逆行），来回 " + n
+                            + " 趟（共 " + (n * 2) + " 个单程），走完停在起点");
+                } else {
+                    hint.setText("往返：起点 ⇄ 终点来回走 " + n + " 趟（共 " + (n * 2)
+                            + " 个单程），走完停在起点");
+                }
             } else if (loopPos == MockService.LOOP_ONCE) {
                 hint.setText("单次：从起点走到终点，到达后停在终点继续注入");
             } else {
-                hint.setText("循环：起点 ⇄ 终点一直来回走，不停");
+                if (road) {
+                    hint.setText("循环：去程与回程分别沿道路规划成闭环，一圈接一圈不停");
+                } else {
+                    hint.setText("循环：起点 ⇄ 终点一直来回走，不停");
+                }
             }
         }
         updateRouteEta();
@@ -1451,7 +1468,8 @@ public class MainActivity extends Activity {
         updateRouteInfo();
     }
 
-    private void applyRoute(double[] lats, double[] lngs, String modeName) {
+    private void applyRoute(double[] lats, double[] lngs, String modeName,
+                            boolean closedLoop, double splitMeters) {
         if (binder == null) {
             setStatus("服务未连接，请重新点「开始路线模拟」");
             lastRunning = false;
@@ -1472,7 +1490,7 @@ public class MainActivity extends Activity {
                 radiusValues[spRadius.getSelectedItemPosition()],
                 intervalValues[spInterval.getSelectedItemPosition()],
                 spRouteLoop.getSelectedItemPosition(),
-                speed, modeName, readFoldCount());
+                speed, modeName, readFoldCount(), closedLoop, splitMeters);
         if (ok) {
             lastRunning = true;
             // 需求：路线模拟开始后主界面显示行驶路线图——收起面板露出整屏地图，
@@ -1490,37 +1508,112 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 沿道路规划：通过可替换的 RouteProvider 完成，失败时回退直线连点 */
-    private void planWithOsrm(final int mode, final String modeName) {
+    /** 高德 Web 服务 Key（1.9.15）：优先 SharedPreferences，其次随包内置的 assets/amap_key.txt；
+     *  都没有返回 null（此时沿道路规划直接走 OSRM） */
+    private String amapKey() {
+        String k = Prefs.loadAmapKey(this);
+        if (k != null) {
+            return k;
+        }
+        java.io.InputStream in = null;
+        try {
+            in = getAssets().open("amap_key.txt");
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[256];
+            int len;
+            while ((len = in.read(buf)) > 0) {
+                bos.write(buf, 0, len);
+            }
+            k = new String(bos.toByteArray(), "UTF-8").trim();
+            if (!k.isEmpty()) {
+                Prefs.saveAmapKey(this, k);
+                return k;
+            }
+        } catch (Throwable ignore) {
+            // 没有内置 Key，交给 OSRM
+        } finally {
+            if (in != null) {
+                try { in.close(); } catch (Throwable ignore) { }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 沿道路规划（1.9.15）：高德优先（有 Key 时），失败自动回退 OSRM，再失败回退直线连点。
+     * 循环 / 往返模式下去程（A→途经点→B）和回程（B→途经点→A）分别请求路线，
+     * 拼成一条闭环折线交给服务正向推进——回程不会沿去程折线倒放，不逆行。
+     */
+    private void planRoadRoute(final int mode, final String modeName) {
         setStatus("正在沿道路规划（" + modeName + "）…");
         routePlanning = true;
         final double[][] wgs = routePointsWgs84();
+        final int loop = spRouteLoop.getSelectedItemPosition();
+        final boolean needLoop = loop != MockService.LOOP_ONCE;
+        final String amapKey = amapKey();
         final String server = currentRouteServer();
-        final OsrmRouteProvider real = new OsrmRouteProvider(server);
-        final CachedRouteProvider provider = new CachedRouteProvider(
-                routeCacheDir(), real, real.getBase());
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final RouteProvider.RouteResult result = provider.plan(mode, wgs[0], wgs[1]);
+                final RouteProvider.RouteResult fwd = planLeg(mode, wgs[0], wgs[1], amapKey, server);
+                RouteProvider.RouteResult ret = null;
+                double[] outLat = null;
+                double[] outLng = null;
+                double split = 0;
+                boolean closed = false;
+                if (fwd.ok() && needLoop) {
+                    // 回程：途经点倒序后重新规划，得到一条独立、合法的 B→A 路线
+                    int n = wgs[0].length;
+                    double[] rLat = new double[n];
+                    double[] rLng = new double[n];
+                    for (int i = 0; i < n; i++) {
+                        rLat[i] = wgs[0][n - 1 - i];
+                        rLng[i] = wgs[1][n - 1 - i];
+                    }
+                    ret = planLeg(mode, rLat, rLng, amapKey, server);
+                    if (ret.ok()) {
+                        int a = fwd.lats.length;
+                        int b = ret.lats.length;
+                        outLat = new double[a + b - 1];
+                        outLng = new double[a + b - 1];
+                        System.arraycopy(fwd.lats, 0, outLat, 0, a);
+                        System.arraycopy(fwd.lngs, 0, outLng, 0, a);
+                        System.arraycopy(ret.lats, 1, outLat, a, b - 1);
+                        System.arraycopy(ret.lngs, 1, outLng, a, b - 1);
+                        closed = true;
+                        split = polylineLength(fwd.lats, fwd.lngs);
+                    }
+                }
+                if (!closed && fwd.ok()) {
+                    // 单次模式，或回程规划失败：退回单条折线（三角波折返）
+                    outLat = fwd.lats;
+                    outLng = fwd.lngs;
+                }
+                final double[] fLat = outLat;
+                final double[] fLng = outLng;
+                final boolean fClosed = closed;
+                final double fSplit = split;
+                final RouteProvider.RouteResult fRet = ret;
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
                         routePlanning = false;
                         String detail;
-                        if (result.ok()) {
-                            boolean hit = "cache".equals(result.source);
+                        if (fLat != null && fLat.length >= 2) {
+                            boolean hit = "cache".equals(fwd.source)
+                                    && (!needLoop || (fRet != null && "cache".equals(fRet.source)));
                             String label = modeName + (hit ? "·沿道路（缓存）" : "·沿道路");
-                            setPreview(result.lats, result.lngs, label);
-                            applyRoute(result.lats, result.lngs, label);
+                            setPreview(fLat, fLng, label);
+                            applyRoute(fLat, fLng, label, fClosed, fSplit);
                             detail = (hit ? "缓存命中的" : "已沿道路规划出的")
-                                    + result.lats.length + " 个折点路线";
+                                    + fLat.length + " 个折点路线"
+                                    + (fClosed ? "（去程、回程分别规划，不逆行）" : "");
                             updateRouteCacheInfo();
                         } else {
                             setPreview(wgs[0], wgs[1], modeName + "·直线");
-                            applyRoute(wgs[0], wgs[1], modeName + "·直线");
-                            detail = "沿道路规划失败（" + provider.name() + "），已按直线连点："
-                                    + result.error;
+                            applyRoute(wgs[0], wgs[1], modeName + "·直线", false, 0);
+                            String who = (amapKey != null && !amapKey.isEmpty()) ? "高德 / OSRM 均失败" : "OSRM";
+                            detail = "沿道路规划失败（" + who + "：" + fwd.error + "），已按直线连点";
                         }
                         // 1.9.2：开始路线模拟后不再自动跳到地图预览，直接留在主界面
                         setStatus((lastRunning ? "已开始路线模拟：" : "") + detail);
@@ -1528,6 +1621,39 @@ public class MainActivity extends Activity {
                 });
             }
         }, "route-planner").start();
+    }
+
+    /** 单段路线规划：高德优先（有 Key），失败回退 OSRM；两种都把结果写进本机路线缓存 */
+    private RouteProvider.RouteResult planLeg(int mode, double[] lats, double[] lngs,
+                                              String amapKey, String server) {
+        RouteProvider.RouteResult r = null;
+        if (amapKey != null && !amapKey.isEmpty()) {
+            AmapRouteProvider amap = new AmapRouteProvider(amapKey);
+            CachedRouteProvider cp = new CachedRouteProvider(routeCacheDir(), amap, "amap");
+            r = cp.plan(mode, lats, lngs);
+        }
+        if (r == null || !r.ok()) {
+            OsrmRouteProvider osrm = new OsrmRouteProvider(server);
+            CachedRouteProvider cp = new CachedRouteProvider(routeCacheDir(), osrm, osrm.getBase());
+            RouteProvider.RouteResult r2 = cp.plan(mode, lats, lngs);
+            if (r2 != null && r2.ok()) {
+                return r2;
+            }
+            if (r != null && !r.ok()) {
+                return r; // 保留高德的失败原因
+            }
+            return r2;
+        }
+        return r;
+    }
+
+    /** 折线长度（米），用于闭环模式下确定去程/回程的分界点 */
+    private static double polylineLength(double[] lats, double[] lngs) {
+        double total = 0;
+        for (int i = 1; i < lats.length; i++) {
+            total += MapActivity.distanceMeters(lats[i - 1], lngs[i - 1], lats[i], lngs[i]);
+        }
+        return total;
     }
 
     private File routeCacheDir() {
