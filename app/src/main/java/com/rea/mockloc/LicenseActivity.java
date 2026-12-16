@@ -36,13 +36,11 @@ public class LicenseActivity extends Activity {
     private TextView tvMessage;
     private TextView tvVersion;
     private EditText etKey;
-    private EditText etCheckUrl;
     private Button btnCopyDevice;
     private Button btnPaste;
     private Button btnActivate;
-    private Button btnAdvanced;
+    private TextView tvGetKey;
     private Button btnEnter;
-    private LinearLayout layoutAdvanced;
     private ProgressBar progress;
     private View activeContent;
     private View successOverlay;
@@ -64,15 +62,10 @@ public class LicenseActivity extends Activity {
 
         String dev = License.deviceCode(this);
         tvDevice.setText(LicenseCodec.prettyDev(dev));
-        etCheckUrl.setText(License.checkUrl(this));
         tvVersion.setText("定位模拟器 · " + versionName());
 
-        // 已授权：直接进入主界面（不做任何闪烁），同时后台做一次在线核验
+        // 已授权：直接进入主界面（不做任何闪烁）
         if (License.isActivated(this)) {
-            String url = License.checkUrl(this);
-            if (!TextUtils.isEmpty(url)) {
-                backgroundVerify(url, LicenseCodec.normalizeKey(License.storedKey(this)), dev);
-            }
             goMain(false);
             return;
         }
@@ -109,13 +102,11 @@ public class LicenseActivity extends Activity {
         tvMessage = (TextView) findViewById(R.id.tvLicenseMessage);
         tvVersion = (TextView) findViewById(R.id.tvLicenseVersion);
         etKey = (EditText) findViewById(R.id.etLicenseKey);
-        etCheckUrl = (EditText) findViewById(R.id.etCheckUrl);
         btnCopyDevice = (Button) findViewById(R.id.btnCopyDevice);
         btnPaste = (Button) findViewById(R.id.btnPasteKey);
         btnActivate = (Button) findViewById(R.id.btnActivate);
-        btnAdvanced = (Button) findViewById(R.id.btnAdvanced);
+        tvGetKey = (TextView) findViewById(R.id.tvGetKey);
         btnEnter = (Button) findViewById(R.id.btnEnterApp);
-        layoutAdvanced = (LinearLayout) findViewById(R.id.layoutAdvanced);
         progress = (ProgressBar) findViewById(R.id.licProgress);
         tvSuccessInfo = (TextView) findViewById(R.id.tvSuccessInfo);
     }
@@ -167,10 +158,7 @@ public class LicenseActivity extends Activity {
             @Override
             public void onClick(View v) {
                 press(v);
-                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm != null) {
-                    cm.setPrimaryClip(ClipData.newPlainText("device_code", dev));
-                }
+                copyDevice(dev);
                 btnCopyDevice.setText("已复制 ✓");
                 ui.postDelayed(new Runnable() {
                     @Override
@@ -180,7 +168,19 @@ public class LicenseActivity extends Activity {
                         }
                     }
                 }, 1600);
-                Toast.makeText(LicenseActivity.this, "设备码已复制，发给授权管理员", Toast.LENGTH_SHORT).show();
+                Toast.makeText(LicenseActivity.this, "设备码已复制，发给管理员获取密钥", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        // 「获取授权密钥 ›」：一键复制设备码并提示下一步，收到密钥后粘贴激活
+        tvGetKey.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                press(v);
+                copyDevice(dev);
+                Toast.makeText(LicenseActivity.this, "设备码已复制，发给管理员获取密钥", Toast.LENGTH_SHORT).show();
+                showMessage("设备码已复制：" + LicenseCodec.prettyDev(dev)
+                        + "\n把它发给管理员换取授权密钥 → 收到后点「粘贴密钥」→「激活并进入」", false);
             }
         });
 
@@ -202,30 +202,6 @@ public class LicenseActivity extends Activity {
             }
         });
 
-        btnAdvanced.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                press(v);
-                boolean show = layoutAdvanced.getVisibility() != View.VISIBLE;
-                if (show) {
-                    layoutAdvanced.setVisibility(View.VISIBLE);
-                    layoutAdvanced.setAlpha(0f);
-                    layoutAdvanced.setTranslationY(-12f);
-                    layoutAdvanced.animate().alpha(1f).translationY(0f).setDuration(260).start();
-                    btnAdvanced.setText("收起高级设置 ▲");
-                } else {
-                    layoutAdvanced.animate().alpha(0f).translationY(-12f).setDuration(200)
-                            .withEndAction(new Runnable() {
-                                @Override
-                                public void run() {
-                                    layoutAdvanced.setVisibility(View.GONE);
-                                }
-                            }).start();
-                    btnAdvanced.setText("高级设置 · 在线核验 ▼");
-                }
-            }
-        });
-
         btnActivate.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -243,13 +219,20 @@ public class LicenseActivity extends Activity {
         });
     }
 
+    /** 复制本机设备码到剪贴板（「复制设备码」与「获取授权密钥 ›」共用）。 */
+    private void copyDevice(String dev) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("device_code", dev));
+        }
+    }
+
     private void doActivate(final String dev) {
         final String raw = etKey.getText().toString();
         if (TextUtils.isEmpty(raw.trim())) {
             fail("请先填写授权密钥");
             return;
         }
-        final String url = etCheckUrl.getText().toString().trim();
         progress.setVisibility(View.VISIBLE);
         btnActivate.setEnabled(false);
         btnActivate.setText("正在核验…");
@@ -268,18 +251,9 @@ public class LicenseActivity extends Activity {
                     postFail(e.getMessage() == null ? "密钥无效" : e.getMessage());
                     return;
                 }
-                // 2) 可选在线核验：服务端明确拒绝才拦截；网络不通按本地结果放行
-                if (!TextUtils.isEmpty(url)) {
-                    License.OnlineResult r = License.checkOnline(url, LicenseCodec.normalizeKey(raw), dev);
-                    if (r.reachable && !r.valid) {
-                        postFail("授权端拒绝：" + (TextUtils.isEmpty(r.reason) ? "密钥已停用或已到期" : r.reason));
-                        return;
-                    }
-                }
-                // 3) 写入本地激活记录
+                // 2) 本地验签通过 → 写入本地激活记录（纯离线激活，不联网）
                 try {
                     License.activate(LicenseActivity.this, raw);
-                    License.setCheckUrl(LicenseActivity.this, url);
                     final License.Activation a = License.current(LicenseActivity.this);
                     ui.post(new Runnable() {
                         @Override
@@ -359,22 +333,6 @@ public class LicenseActivity extends Activity {
         if (!animated) {
             overridePendingTransition(0, 0);
         }
-    }
-
-    /** 已授权时后台核验一次：服务端明确拒绝则标记，下次启动回到激活页。 */
-    private void backgroundVerify(final String url, final String key, final String dev) {
-        if (TextUtils.isEmpty(url)) {
-            return;
-        }
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                License.OnlineResult r = License.checkOnline(url, key, dev);
-                if (r.reachable && !r.valid) {
-                    License.markBlocked(LicenseActivity.this, TextUtils.isEmpty(r.reason) ? "密钥已停用或已到期" : r.reason);
-                }
-            }
-        }, "license-verify").start();
     }
 
     @Override
