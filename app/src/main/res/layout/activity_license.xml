@@ -131,13 +131,22 @@
                         android:textSize="13sp" />
 
                     <TextView
-                        android:layout_width="0dp"
+                        android:id="@+id/tvGetKey"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:gravity="end|center_vertical"
-                        android:text="发给授权管理员获取密钥"
-                        android:textColor="#8FA2D6"
-                        android:textSize="11sp" />
+                        android:layout_gravity="center_vertical"
+                        android:layout_marginStart="10dp"
+                        android:background="@drawable/bg_btn_soft"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:paddingStart="14dp"
+                        android:paddingTop="8dp"
+                        android:paddingEnd="14dp"
+                        android:paddingBottom="8dp"
+                        android:text="获取授权密钥 ›"
+                        android:textColor="#8FE9FF"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -222,48 +231,9 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
                     android:lineSpacingExtra="2dp"
-                    android:text="密钥由桌面「密钥授权管理台」签发"
+                    android:text="复制设备码发给管理员 → 收到密钥后粘贴到上方 → 点「激活并进入」"
                     android:textColor="@color/lic_hint"
                     android:textSize="12sp" />
-
-                <Button
-                    android:id="@+id/btnAdvanced"
-                    android:layout_width="match_parent"
-                    android:layout_height="36dp"
-                    android:layout_marginTop="6dp"
-                    android:background="@android:color/transparent"
-                    android:text="高级设置 · 在线核验 ▼"
-                    android:textColor="#90A6E8"
-                    android:textSize="12sp" />
-
-                <LinearLayout
-                    android:id="@+id/layoutAdvanced"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone">
-
-                    <EditText
-                        android:id="@+id/etCheckUrl"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:background="@drawable/bg_license_input"
-                        android:hint="http://192.168.x.x:8787（留空 = 纯离线）"
-                        android:inputType="textUri"
-                        android:padding="10dp"
-                        android:singleLine="true"
-                        android:textColor="#FFFFFF"
-                        android:textColorHint="#6E82BC"
-                        android:textSize="12sp" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:text="填写授权管理台开启的在线核验地址后，激活/启动会实时核对停用、到期与设备绑定；不填也能正常离线使用。"
-                        android:textColor="#8093C8"
-                        android:textSize="11sp" />
-                </LinearLayout>
             </LinearLayout>
 
             <LinearLayout
