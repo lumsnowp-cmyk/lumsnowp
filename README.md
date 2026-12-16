@@ -430,3 +430,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\build-apk.ps1 -WorkDir D:\REA\wo
 - **高德路径规划**：新增 `AmapRouteProvider`（implements RouteProvider）：驾车 `v3/direction/driving`（waypoints 一次规划，extensions=base&strategy=0）、步行 `v3/direction/walking`、骑行 `v4/direction/bicycling`（后两者不支持途经点，逐段规划拼接）；输入输出 WGS84，内部 WGS84↔GCJ-02 换算；解析 `paths[0].steps[].polyline`。Key 优先 `Prefs.loadAmapKey()`（`amap_key_v19`），否则读 `assets/amap_key.txt`（不入库）。规划链路：高德 → OSRM → 直线连点，全部走 `CachedRouteProvider` 缓存（tag=amap / base）。
 - **悬浮窗收起贴边**：`floating_panel.xml` 根改 FrameLayout(floatRoot){floatCard(原卡片) + floatTab(30dp×68dp 竖把手, 绿点+‹/›)}，新增 `bg_float_tab.xml`；松手贴最近边并 `collapseOverlay()`，点把手 `expandOverlay()`，把手可上下拖；`OnLayoutChangeListener` 按 `overlaySide` 把窗口贴回 0 或 screenW-vw。
 - 版本 versionCode=32 / versionName=1.9.15；真机（OPPO PHM110 / Android 15）验证：往返 5 次去/回两次独立规划入库（45 点 / 41 点）、去程→回程→去程正常；循环 去程 0%→回程 66%→去程 2% 持续；往返 1 次自然走完「往返 1 次已完成（定位保持在起点）」，悬浮窗「· 已结束」；悬浮窗拖边收起/点开、点「停止」正常。APK 6,326,567 字节，SHA-256 763E3144…BF97A。
+## 1.19 v1.9.16 授权密钥换新（旧密钥全部作废）/ 授权页清理 / 管理台 1.9.13（2026-12-16）
+
+- **换钥**：ECDSA P-256 密钥对整体轮换。新私钥仅打进授权管理台 exe（license_priv.py），新公钥写入 LicenseCodec.PUB_ENC（91 字节 DER SPKI，与 license_pub.json 逐字节一致）；旧私钥签发的密钥在新 APK 上验签失败——「签名校验失败：密钥不是本授权端签发」。授权库 10 条旧密钥已清空（先备份到 ackups\license_20261216_142637.db）。
+- **公钥内嵌安全**：公钥只验签不能签发；私钥只在管理台 exe 里，不进 APK。
+- **授权页**：删掉底部「本应用仅用于开发调试与个人测试」字样，只保留版本号；在线核验保持 1.9.15 的**可选**语义（地址留空=纯离线；填了才核对；仅当授权端明确 valid=false 才拒绝，网络不通按本地放行）——未发布的强制在线门禁（startOnlineGate / MainActivity.onResume 节流核验）全部撤销。
+- **授权管理台 1.9.13**：① 工具栏新增「⚠ 清空旧密钥」（二次确认 → clear_all：先自动备份 → DELETE 全表 → 审计「清空旧密钥」）；② 在线核验随程序启动自动开启（main() 里 VERIFY.start()，日志记地址）；③ 关窗提醒（pywebview closing 事件：核验运行中第一次点 × 取消关闭并 toast 提示，6 秒内再点才退出）；④ 界面 APK 版本 pill 改 v1.9.16、去掉「⇧ 升级旧密钥」按钮。
+- 版本 versionCode=33 / versionName=1.9.16；真机（OPPO PHM110 / Android 15）验证：旧密钥被拒、新密钥离线激活成功（「年卡授权已激活 · 有效期至 2027-12-16 15:00」）、冷启动直接进主界面、授权页底部只剩「定位模拟器 · 1.9.16」；管理台 1.9.13 冒烟：启动自动开核验 8787、签发→清空→库 0 条+备份+审计正常。APK 6,326,567 字节，SHA-256 304FD3AE…4C009D。

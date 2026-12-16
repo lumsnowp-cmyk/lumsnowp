@@ -780,3 +780,22 @@ versionCode 18 / versionName 1.9.2 / minSdk 21 / targetSdk 33
   · 悬浮窗：拖左/右边缘→小把手；点把手→展开；点「停止」→悬浮窗消失、服务停止、定位页显示「已停止」
 - 产物：APK 6,326,567 字节 SHA-256 763E314461BF75372D4E780E086D8B603717F84E6810571A99DE0964B96BF97A
   ZIP 6,170,971 字节（APK + 更新说明）
+==================================================================
+第三十二次 2026-12-16 v1.9.16 授权密钥换新（旧密钥全部作废）+ 授权页清理 + 管理台 1.9.13
+- 背景：旧签发私钥疑似外流，整套轮换 ECDSA P-256（prime256v1）密钥对；旧私钥签发的密钥一律失效
+  · 新私钥 license_priv.py 只打进授权管理台 exe；新公钥写进 LicenseCodec.PUB_ENC（91 字节 DER SPKI，已校验与 license_pub.json 一致）
+  · 授权库 licenses 表清空 10 条旧密钥（清空前备份 backups\license_20261216_142637.db），admin_audit.log 记 11 行
+- 授权页：删除底部「本应用仅用于开发调试与个人测试」字样（只剩 版本号）；恢复 1.9.15 的可选在线核验语义
+  · 「高级设置·在线核验」留空 = 纯离线；填了才核对；仅当授权端明确 valid=false 才拒绝，网络不通按本地放行
+  · 撤销(未发布前的)强制在线核验：LicenseActivity 重写回可选核验 + 删 startOnlineGate；MainActivity.onResume 删后台核验节流块
+- 授权管理台 1.9.13：新增「⚠ 清空旧密钥」按钮（confirmModal → clear_all：先 backup 再 DELETE 全表 + audit 清空旧密钥）；
+  main() 启动时自动 VERIFY.start()（日志「在线核验已自动开启：http://192.168.x.x:8787」）；
+  关窗提醒 closing 事件：核验运行中第一次点 × 取消关闭并 toast 提醒，6 秒内再点才退出
+- 真机（OPPO PHM110 / Android 15）：
+  · 旧密钥(165位,旧私钥签发)激活 → 红字「签名校验失败：密钥不是本授权端签发」
+  · 新密钥激活 → 「授权成功 年卡授权已激活 有效期至 2027-12-16 15:00」并进入主界面
+  · 强行停止后冷启动 → 直接进 MainActivity（未填在线核验地址也不拦）；授权页底部只剩「定位模拟器 · 1.9.16」
+- 管理台冒烟：启动 3 秒内日志出现自动开启；/api/call overview version=1.9.13 apk_version=1.9.16 server.running=true；
+  issue×2 → clear_all → licenses=0、生成 backups\license_*.db、审计「清空旧密钥 2 条全部删除」
+- 产物：APK 6,326,567 字节 versionCode 33 SHA-256 304FD3AE912AAAF8E9F019DE9137184FA3CD155FBA45468CECFE7AAC584C009D
+  ZIP 6,170,896 字节（APK + 更新说明）；管理台 exe 定位模拟器-密钥授权管理-1.9.13.exe 14,736,458 字节

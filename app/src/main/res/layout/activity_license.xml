@@ -281,14 +281,6 @@
                     android:text="定位模拟器 · v1.9.0"
                     android:textColor="#6F83BA"
                     android:textSize="11sp" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="本应用仅用于开发调试与个人测试"
-                    android:textColor="#5A6BA0"
-                    android:textSize="10sp" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
