@@ -3,12 +3,12 @@
 一个从零手写、可直接安装运行的 Android 模拟定位 App。纯原生 Java（无 AndroidX、无 Kotlin、无第三方 SDK），内置 Leaflet 地图页，支持定点模拟、路线模拟、收藏管理。
 
 - 包名：`com.rea.mockloc`
-- 当前版本：**1.9.17（versionCode 34）**
-- APK 大小：6,322,471 字节
-- APK SHA-256：`DF94359F9A9ABE26325A37CAAF68ADAE037D593CFCE26F684754238839428C39`
+- 当前版本：**1.9.18（versionCode 35）**
+- APK 大小：6,326,567 字节
+- APK SHA-256：`DFC21DC97688D0C57CA15CC9850257752AB0CEE5B217E9125C669E1E29E8E8AE`
 - minSdk 21 / targetSdk 33 / compileSdk 35
 - 签名证书 SHA-256：`1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64`
-- 下载（最新 Release）：<https://github.com/lumsnowp-cmyk/lumsnowp/releases/latest/download/mockloc-1.9.17.apk>
+- 下载（最新 Release）：<https://github.com/lumsnowp-cmyk/lumsnowp/releases/latest/download/mockloc-1.9.18.apk>
 
 ## 功能概览
 
@@ -24,27 +24,27 @@
 
 ## 授权说明（1.9.16 起新密钥体系）
 
-- 授权协议为 **ML2 非对称签名（ECDSA P-256，165 位，ML- 开头）**：APK 内只内置**公钥**（仅验签、不能签发），签发私钥仅在桌面「密钥授权管理台 1.9.13」exe 内。
+- 授权协议为 **ML2 非对称签名（ECDSA P-256，165 位，ML- 开头）**：APK 内只内置**公钥**（仅验签、不能签发），签发私钥仅在桌面「密钥授权管理台」exe 内。
 - 授权页为 **纯离线激活**，没有在线核验入口：
   1. 授权页显示「本机设备码」，点「复制设备码」或「获取授权密钥 ›」会把设备码复制到剪贴板并提示下一步；
   2. 把设备码发给管理员，管理员用授权管理台（填设备码或勾选通用密钥 → 选有效期 → 签发）生成 165 位密钥；
   3. 手机上点「粘贴密钥」→「激活并进入」，本地校验签名、设备码绑定与有效期后进入主界面。
 - 旧版（1.9.15 及以前）签发的旧密钥已随密钥轮换全部作废，在新 APK 上会提示「签名校验失败：密钥不是本授权端签发」。
-- 授权管理台 1.9.13：一键「清空旧密钥」（先自动备份数据库）、启动自动开启在线核验服务、关窗二次确认提醒。
+- 授权管理台 1.9.14：修复点关闭一直无响应；一键「清空旧密钥」（先自动备份数据库）。
 - 到期后重新激活即可；覆盖安装保留原有激活状态、收藏与设置。
 
-## 1.9.17 更新内容（2026-12-16）
+## 1.9.18 更新内容（2026-12-18）
 
-- 移除授权页「高级设置 · 在线核验」整项（含地址输入框与说明文字），APK 改为纯离线激活。
-- 原「发给授权管理员获取密钥」文字改为独立按钮「获取授权密钥 ›」：点击自动复制本机设备码并弹出提示，同时显示下一步指引（发给管理员换密钥 → 收到后点「粘贴密钥」→「激活并进入」）。
-- 授权页底部默认说明改为流程指引：「复制设备码发给管理员 → 收到密钥后粘贴到上方 → 点「激活并进入」」。
-- 真机（OPPO PHM110 / Android 15）验证：全新安装授权页无高级设置入口；点「获取授权密钥 ›」→ 设备码进剪贴板（点「粘贴密钥」粘出 `094KA95K995FEEQZ`）；填入新密钥激活成功进入主界面；1.9.16 覆盖安装保留激活状态直接进主界面。
+- 修复：地图被拖到「世界副本」（跨过 180° 经线）后，选点回传的经度会变成「真实经度 − 360」这类越界值（如香港 114.163206 变成 -245.836794），点「开始模拟」被校验「纬度需在 -90~90，经度需在 -180~180」拦下、模拟服务不启动，表现为定位一直不动。
+- 地图页：新增经度归一（[-180,180)），地图中心越界时自动拉回；选点、路线途经点回传的经度一律归一；路线/区域判定用归一后的中心经度（香港等地区不再被误判为海外，正确使用高德底图）。
+- Java 侧双重保险：新增 `Coord.normLng()`，主界面选点/地图页回传/路线回传/启动参数/全屏选点页全部归一；输入框残留的越界经度在启动或点「开始模拟」时自动纠正并回写。
+- 1.9.17 内容保留：授权页纯离线激活、无「高级设置 · 在线核验」、「获取授权密钥 ›」按钮。
 
 ## 仓库结构
 
 ```
 app/src/main/AndroidManifest.xml
-app/src/main/java/com/rea/mockloc/        核心源码（MainActivity / LicenseActivity / License / LicenseCodec / MockService / AmapRouteProvider / TileCache / UpdateManager 等）
+app/src/main/java/com/rea/mockloc/        核心源码（MainActivity / MapActivity / Coord / LicenseActivity / License / LicenseCodec / MockService / AmapRouteProvider / TileCache / UpdateManager 等）
 app/src/main/assets/map.html              地图页（Leaflet）
 app/src/main/res/                         布局与资源
 docs/验证记录.txt                          最新版本真机验证记录
