@@ -1,22 +1,28 @@
-定位模拟器 v1.9.17 验证记录
-APK：dist\定位模拟器-1.9.17.apk（6,322,471 字节，SHA-256 DF94359F9A9ABE26325A37CAAF68ADAE037D593CFCE26F684754238839428C39）
-versionCode 34 / versionName 1.9.17；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与历史一致）
+定位模拟器 v1.9.18 验证记录
+APK：dist\定位模拟器-1.9.18.apk（6,326,567 字节，SHA-256 DFC21DC97688D0C57CA15CC9850257752AB0CEE5B217E9125C669E1E29E8E8AE）
+versionCode 35 / versionName 1.9.18；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与历史一致）
 设备：OPPO PHM110（Android 15 / SDK 35，1080x2412），adb serial 995a270f
-日期：2026-12-16
+日期：2026-12-18
+
+问题（1.9.17 用户反馈：在香港选点后点「开始模拟」一直不动）
+- 现场 UI dump：etLat=22.325231（正确），etLng=-245.836794（越界负值 = 114.163206 − 360），状态「纬度需在 -90~90，经度需在 -180~180」。
+- 原因：Leaflet 地图被拖到「世界副本」（跨过 180° 经线）后，onPick 回传的 lng 是 真实经度−360 的越界值；readInputs 校验 Math.abs(lng) > 180 直接 return false，不启动 MockService。
+- 同源影响：applyRegion/subFor/regionOf 用 map.getCenter() 的越界 lng 做 inPolys 判定，香港被误判为 abroad（显示 OSM 底图而非高德底图）。
 
 本次改动
-- 授权页移除「高级设置 · 在线核验」入口（btnAdvanced / layoutAdvanced / etCheckUrl 及 LicenseActivity 中在线核验、后台核验代码全部删除），APK 改为纯离线激活。
-- 「发给授权管理员获取密钥」文字改为胶囊按钮「获取授权密钥 ›」（tvGetKey）：点击复制设备码到剪贴板 + Toast「设备码已复制，发给管理员获取密钥」+ 提示「设备码已复制：094K-… → 把它发给管理员换取授权密钥 → 收到后点「粘贴密钥」→「激活并进入」」。
-- 底部默认说明改为「复制设备码发给管理员 → 收到密钥后粘贴到上方 → 点「激活并进入」」。新增 copyDevice(dev) 供两个按钮共用。
+- assets/map.html：新增 normLng(v)；init() 里 lng 先归一；moveend 检测到 map.getCenter().lng 越界时 setView 拉回 [-180,180) 后 return；setMarker 的 Android.onPick 传 normLng(ln)；notifyRoute 的数组经度归一；applyRegion 用归一后的中心经度做 inPolys 判定。
+- Coord.java：新增 public static double normLng(double lng)（[-180,180] 内原样返回，否则 ((lng+180)%360+360)%360-180）。
+- MainActivity.java：readInputs 对 lng 归一（越界时回写 etLng 输入框）；doStart / MainMapBridge.onPick / onActivityResult(REQ_MAP, REQ_ROUTE) 全部用 Coord.normLng；MapActivity.java：onCreate 读取 lng、Bridge.onPick、Bridge.onRoute 均归一。
+- AndroidManifest.xml：versionCode 35 / versionName 1.9.18。
+- build-apk.ps1 构建成功：dist\定位模拟器-1.9.18.apk 6,326,567 字节。
 
-真机验证（OPPO PHM110 / Android 15）
-- 1.9.16 → 1.9.17 覆盖安装（install -r）：Success；启动 LicenseActivity → topResumedActivity=MainActivity（激活状态保留）
-- 卸载后全新安装：进入 LicenseActivity，页面无「高级设置 · 在线核验」；设备码 094K-A95K-995F-EEQZ；按钮「复制设备码」「获取授权密钥 ›」；底部「定位模拟器 · 1.9.17」
-- 点「获取授权密钥 ›」(612,1095)：Toast「设备码已复制，发给管理员获取密钥」；提示行「设备码已复制：094K-A95K-995F-EEQZ 把它发给管理员换取授权密钥 → 收到后点「粘贴密钥」→「激活并进入」」
-- 点「粘贴密钥」：输入框粘出 094KA95K995FEEQZ（剪贴板即设备码）；提示「已粘贴，点「激活并进入」完成授权」
-- 清空后填入新密钥（165 位）→ 点「激活并进入」→ topResumedActivity=MainActivity，授权成功进入主界面
+真机验证（OPPO PHM110 / Android 15，1.9.17 → 1.9.18 覆盖安装 install -r：Success）
+1) 旧版本残留的越界输入（22.325231, -245.836794）：启动 1.9.18 后地图初始化即自动纠正，状态「已选点：22.325231, 114.163206」，etLng=114.163206。
+2) 点「开始模拟」：状态「运行中 · 注入 22.325231, 114.163206」；dumpsys activity services 显示 MockService 运行；dumpsys location 的 gps last location=22.33****,114.16**** mock；悬浮窗「模拟中 22.325231, 114.163206」；地图蓝点落在香港深水埗嘉福中心附近（高德底图）。
+3) 世界副本回归：点停止 → 连点缩小 14 次 → 连续 6 次从右往左大幅横拖（累计超过一个世界宽度，必然跨多个副本）→ 点地图选点 → 状态「已选点：15.634591, 45.100262」，etLng=45.100262 在正常范围，地图未漂到副本。
+4) 恢复香港测试态：输入 22.325231 / 114.163206 → 开始模拟（运行中 · 注入 22.325231, 114.163206）→ 停止并 force-stop → 重新启动（地图居中香港）→ 点「开始模拟」→ 状态「运行中 · 注入 22.325231, 114.163206」，截图 hk18_5.png。
 
 产物
-- 定位模拟器-1.9.17.apk（6,322,471 字节）
-- 定位模拟器-1.9.17-APK压缩包.zip（6,169,314 字节，APK + 1.9.17 更新说明.txt）
-- 截图：v1917_1（授权页新版）、v1917_2（点获取授权密钥）、v1917_3（粘贴键验证剪贴板）、v1917_4（填入新密钥）、v1917_5（主界面）
+- 定位模拟器-1.9.18.apk（6,326,567 字节）
+- 定位模拟器-1.9.18-APK压缩包.zip（6,170,066 字节，APK + 1.9.18 更新说明.txt）
+- 截图：hk18_3.png（跨世界副本后选点正常）、hk18_5.png（香港模拟运行中）
