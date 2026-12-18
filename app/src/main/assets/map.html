@@ -99,6 +99,10 @@
   var pts = [], line = null, routeMarkers = [];
   var previewLine = null, previewMarkers = [], currentDot = null;
 
+  /** 1.9.18：经度归一化到 [-180,180)。地图被拖到"世界副本"（跨过 180°）时 Leaflet 会给出
+   *  114-360=-245.8 这类越界经度，选点回传/图层判定前必须归一，否则输入框出现 -245.8 无法开始模拟 */
+  function normLng(v) { return ((v + 180) % 360 + 360) % 360 - 180; }
+
   /** 射线法：lat/lng 是否落在任一边界多边形内（多边形元素 [lng,lat]） */
   function inPolys(list, lat, lng) {
     for (var k = 0; k < list.length; k++) {
@@ -119,6 +123,7 @@
     // 1.9.12：WebView 被系统回收后重新加载页面会再走一次 init，先拆掉旧实例，避免"两个地图叠一起"或地图空白
     if (map) { try { map.remove(); } catch (e) { } map = null; marker = null; realDot = null; realRing = null; currentDot = null; }
     mode = m || 'pick';
+    lng = normLng(lng);
     // 每次进页面先清掉上一次残留的模拟点 / 实际点，保证地图上只有一个目标图钉
     resetOverlays();
     var lg = document.getElementById('legend');
@@ -138,7 +143,16 @@
       else if (mode === 'pick' || mode === 'home') setMarker(e.latlng);
     });
     // 智能图层：地图中心跨过国境时自动换源（并通知 Java 换算坐标系）
-    map.on('moveend', function () { if (LAYERS[layerIndex] && LAYERS[layerIndex].auto) applyRegion(false); });
+    map.on('moveend', function () {
+      if (!map) return;
+      // 1.9.18：拖到「世界副本」后把中心经度拉回 [-180,180)，避免后面的选点/区域判定拿到 -245.8 这类越界值
+      var c = map.getCenter();
+      if (c.lng < -180 || c.lng > 180) {
+        map.setView([c.lat, normLng(c.lng)], map.getZoom(), { animate: false });
+        return;
+      }
+      if (LAYERS[layerIndex] && LAYERS[layerIndex].auto) applyRegion(false);
+    });
     // 缩放变化：通知 Java 更新左下角比例尺
     map.on('zoomend', function () {
       syncOverlap();
@@ -171,7 +185,7 @@
       marker.setLatLng([la, ln]);
     }
     syncOverlap();
-    if (window.Android && Android.onPick) Android.onPick(la.toFixed(6), ln.toFixed(6));
+    if (window.Android && Android.onPick) Android.onPick(la.toFixed(6), normLng(ln).toFixed(6));
   }
 
   function centerOnMarker() { if (map && marker) map.panTo(marker.getLatLng()); }
@@ -244,7 +258,7 @@
 
   function notifyRoute() {
     // 回传 [[lat,lng],[lat,lng],...]，与 MapActivity.Bridge.onRoute 的解析格式一致
-    var arr = pts.map(function (p) { return [p.lat, p.lng]; });
+    var arr = pts.map(function (p) { return [p.lat, normLng(p.lng)]; });
     if (window.Android && Android.onRoute) Android.onRoute(JSON.stringify(arr));
   }
 
@@ -376,7 +390,8 @@
   function applyRegion(force) {
     var L = LAYERS[layerIndex];
     if (!L) return;
-    var center = map.getCenter();
+    var mc = map.getCenter();
+    var center = { lat: mc.lat, lng: normLng(mc.lng) };
     var sub = subFor(L, center);
     if (!sub) return;
     var r = regionOf(L, center);
