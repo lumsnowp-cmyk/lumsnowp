@@ -1726,7 +1726,7 @@ public class MainActivity extends Activity {
             return;
         }
         double lat = parseDouble(etLat.getText().toString(), 39.9087);
-        double lng = parseDouble(etLng.getText().toString(), 116.3975);
+        double lng = Coord.normLng(parseDouble(etLng.getText().toString(), 116.3975));
         float alt = (float) parseDouble(etAlt.getText().toString(), 30);
         float acc = (float) parseDouble(etAcc.getText().toString(), 1);
 
@@ -1790,6 +1790,11 @@ public class MainActivity extends Activity {
         if (Double.isNaN(lat) || Double.isNaN(lng)) {
             setStatus("请填写有效的纬度/经度");
             return false;
+        }
+        // 1.9.18：经度越界（例如地图拖到世界副本得到 -245.836794）先归一到 [-180,180) 再校验，并回写输入框
+        if (Math.abs(lng) > 180) {
+            lng = Coord.normLng(lng);
+            etLng.setText(String.format(java.util.Locale.US, "%.6f", lng));
         }
         if (Math.abs(lat) > 90 || Math.abs(lng) > 180) {
             setStatus("纬度需在 -90~90，经度需在 -180~180");
@@ -1920,7 +1925,7 @@ public class MainActivity extends Activity {
             }
             routePoints.clear();
             for (int i = 0; i < lats.length; i++) {
-                routePoints.add(new double[]{lats[i], lngs[i]});
+                routePoints.add(new double[]{lats[i], Coord.normLng(lngs[i])}); // 1.9.18：经度归一
             }
             routeGcj = "gcj".equals(data.getStringExtra("crs"));
             updateRouteInfo();
@@ -1936,6 +1941,7 @@ public class MainActivity extends Activity {
             return;
         }
         boolean gcj = "gcj".equals(data.getStringExtra("crs"));
+        lng = Coord.normLng(lng); // 1.9.18：经度归一
         etLat.setText(String.format(java.util.Locale.US, "%.6f", lat));
         etLng.setText(String.format(java.util.Locale.US, "%.6f", lng));
         // 输入坐标系对齐地图图层的坐标系（高德=GCJ-02，Esri/OSM=WGS84）
@@ -2757,7 +2763,7 @@ public class MainActivity extends Activity {
                 public void run() {
                     try {
                         double lat = Double.parseDouble(la);
-                        double lng = Double.parseDouble(ln);
+                        double lng = Coord.normLng(Double.parseDouble(ln));
                         // 1.9.12：这是程序自己移动图钉引发的回传（载入收藏 / 改输入框）。
                         // 输入框已经是用户要的坐标，再用显示坐标反写会改掉坐标系与精度，直接忽略。
                         if (selfPick > 0) {
