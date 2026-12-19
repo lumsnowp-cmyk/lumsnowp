@@ -142,6 +142,19 @@ public final class Prefs {
         }
     }
 
+    // ------------------------------------------------------------ 路线草稿（1.9.20）
+    // 格式：gcj|lat,lng;lat,lng;...（内存不足被系统回收后重进 App 不丢已点的途经点）
+    private static final String KEY_ROUTE_DRAFT = "route_draft_v1920";
+
+    public static String loadRouteDraft(Context c) {
+        String raw = sp(c).getString(KEY_ROUTE_DRAFT, "");
+        return raw == null ? "" : raw;
+    }
+
+    public static void saveRouteDraft(Context c, String v) {
+        sp(c).edit().putString(KEY_ROUTE_DRAFT, v == null ? "" : v).apply();
+    }
+
     // ------------------------------------------------------------ 最近搜索（1.9.19）
     // 每行：name|lat|lng|addr，lat/lng 均为 GCJ-02（高德坐标）
     private static final String KEY_RECENT_SEARCH = "recent_search_v1919";

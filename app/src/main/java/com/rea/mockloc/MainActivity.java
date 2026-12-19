@@ -96,7 +96,7 @@ public class MainActivity extends Activity {
 
     // ---- 主屏一键离线包 ----
     private double bW, bS, bE, bN, cLat, cLng;
-    private MapActivity.Sub activeSub;
+    private MapLayers.Sub activeSub;
     private static volatile Thread packThread;
     /** 1.9.14：下一次 onBounds 回调用"刷新"模式（覆盖旧图，含内置瓦片） */
     private boolean forcePack = false;
@@ -220,7 +220,7 @@ public class MainActivity extends Activity {
     private TextView tvCapsule, tvLocTitle, tvLocSub, chipCoord, chipAlt, chipAcc, tvWarn, btnWarnAction;
     private TextView btnPrimary, btnPrimaryRoute, segLocate, segRoute, btnPasteTxt, btnManual, btnPaste2;
     private TextView tvRouteTitle, tvRouteSub, chipRouteMode, chipRouteSnap, chipRouteLoop, chipRouteAdd;
-    private TextView btnRouteViewLink, btnRouteFavLink, btnLayerTxt;
+    private TextView btnRouteViewLink, btnRouteFavLink, btnRouteUndo, btnRouteClear, btnLayerTxt;
     private TextView tvTabLocate, tvTabLog, tvTabSettings, tvFavBadge, tvFavTitle, tvManualCrs, tvSearchHint;
     private TextView tvLogState, tvLogMode, tvLogCoord, tvLogDetail, btnLogStop, btnClearLog, tvLogEmpty, tvAbout;
     private ImageView ivTabLocate, ivTabLog, ivTabSettings;
@@ -335,6 +335,7 @@ public class MainActivity extends Activity {
         bindViews();
         setupSpinners();
         restoreInput();
+        loadRouteDraftPoints(); // 1.9.20：上回点的途经点草稿接着用（被系统回收后重进不丢）
         setupMainMap();
         setupFavorites();
         setupOfflinePack();
@@ -362,12 +363,7 @@ public class MainActivity extends Activity {
                 openDeveloperSettings();
             }
         });
-        ((Button) findViewById(R.id.btnMap)).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openMapPicker();
-            }
-        });
+        // 1.9.20：老版蓝顶选点页（MapActivity）已移除，选点/选途经点都直接在主屏全屏地图上完成
 
         // ---- 路线模拟 ----
         tvRouteInfo = (TextView) findViewById(R.id.tvRouteInfo);
@@ -1123,6 +1119,7 @@ public class MainActivity extends Activity {
         }
         updateLoopUi(spRouteLoop.getSelectedItemPosition());
         cbSnapRoad.setChecked((int) parseDouble(p[4], 0) == 1);
+        saveRouteDraft(); // 1.9.20：载入的收藏路线也当成当前草稿
         updateRouteInfo();
         setStatus("已载入路线：" + p[0] + "（" + routePoints.size() + " 个点）");
         // 1.9.12：载入路线收藏后，把这条折线画到主屏地图并缩放到整条路线，
@@ -1130,6 +1127,9 @@ public class MainActivity extends Activity {
         double[][] w = routePointsWgs84();
         if (w[0].length >= 2) {
             setPreview(w[0], w[1], p[0]);
+        } else {
+            invalidatePreview();
+            syncMainMapRouteView();
         }
         closeSheet();
         setSegment(SEG_ROUTE);
@@ -1221,7 +1221,7 @@ public class MainActivity extends Activity {
     /** 收藏当前路线：name|mode|speed|loop|snap|crs|pts */
     private void saveRouteFavorite() {
         if (routePoints.size() < 2) {
-            setStatus("请先在地图上点至少 2 个途经点");
+            setStatus("直接点地图上的位置添加途经点，至少 2 个才能收藏");
             return;
         }
         final double[] a = routePoints.get(0);
@@ -1361,8 +1361,12 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------- 路线模拟
 
     private void requestThenStartRoute() {
+        if (routePlanning) {
+            setStatus("正在沿道路规划，请稍候…");
+            return;
+        }
         if (routePoints.size() < 2) {
-            setStatus("请先在地图上依次点至少 2 个途经点");
+            setStatus("直接点地图上的位置添加途经点，至少 2 个才能开始");
             return;
         }
         if (Build.VERSION.SDK_INT >= 23
@@ -1397,21 +1401,24 @@ public class MainActivity extends Activity {
         applyRoute(wgs[0], wgs[1], modeName, false, 0);
     }
 
-    /** 记住最近一条路线（WGS84），供「查看已规划路线」随时打开；同时在主界面地图画出行驶路线 */
+    /** 记住最近一条路线（WGS84）并在主屏地图画出行驶路线 */
     private void setPreview(double[] lats, double[] lngs, String label) {
         previewLats = lats;
         previewLngs = lngs;
         previewLabel = label;
         if (btnRouteViewLink != null) {
             btnRouteViewLink.setVisibility(View.VISIBLE);
-            String lb = TextUtils.isEmpty(label) ? "已规划路线" : label;
-            if (lb.length() > 10) {
-                lb = lb.substring(0, 10) + "…";
-            }
-            btnRouteViewLink.setText("查看" + lb + " ›");
+            btnRouteViewLink.setText("看全程路线 ⤢");
         }
         showRouteOnMainMap();
         refreshCapsule();
+    }
+
+    /** 规划结果作废（途经点被改动后调用） */
+    private void invalidatePreview() {
+        previewLats = null;
+        previewLngs = null;
+        previewLabel = null;
     }
 
     /** 主界面地图画行驶路线（WGS84 → 当前图层显示坐标后交给 setPreviewPath） */
@@ -1439,12 +1446,236 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 主屏「看全程路线」：1.9.20 不再跳老地图页，直接把整条路线缩放进可见区域 */
     private void openPreview() {
-        if (previewLats == null || previewLats.length < 2) {
+        if (previewLats == null && routePoints.size() < 2) {
             setStatus("还没有可查看的路线");
             return;
         }
-        openMap(MapActivity.MODE_PREVIEW, 0, previewLats, previewLngs, previewLabel);
+        if (segIndex != SEG_ROUTE) {
+            setSegment(SEG_ROUTE);
+        }
+        if (mapReady && webMap != null) {
+            webMap.loadUrl("javascript:fitRoute()");
+        }
+    }
+
+    // ------------------------------------------------------------- 1.9.20 主屏地图路线编辑
+
+    /** 途经点草稿：格式 gcj|lat,lng;lat,lng;...（最多 8 个点；GPX 导入的超长轨迹不存草稿） */
+    private void saveRouteDraft() {
+        if (routePoints.size() > 8) {
+            Prefs.saveRouteDraft(this, "");
+            return;
+        }
+        StringBuilder sb = new StringBuilder(routeGcj ? "gcj" : "wgs");
+        for (int i = 0; i < routePoints.size(); i++) {
+            double[] p = routePoints.get(i);
+            sb.append(';').append(String.format(java.util.Locale.US, "%.6f,%.6f", p[0], p[1]));
+        }
+        Prefs.saveRouteDraft(this, routePoints.isEmpty() ? "" : sb.toString());
+    }
+
+    /** 启动时恢复上回的途经点草稿（只恢复点，不恢复规划结果） */
+    private void loadRouteDraftPoints() {
+        try {
+            String s = Prefs.loadRouteDraft(this);
+            if (TextUtils.isEmpty(s)) {
+                return;
+            }
+            String[] parts = s.split(";");
+            routeGcj = !"wgs".equals(parts[0]);
+            routePoints.clear();
+            for (int i = 1; i < parts.length && routePoints.size() < 8; i++) {
+                String[] xy = parts[i].split(",");
+                if (xy.length < 2) {
+                    continue;
+                }
+                double la = Double.parseDouble(xy[0].trim());
+                double ln = Coord.normLng(Double.parseDouble(xy[1].trim()));
+                if (Math.abs(la) <= 90 && Math.abs(ln) <= 180) {
+                    routePoints.add(new double[]{la, ln});
+                }
+            }
+            if (routePoints.size() < 2) {
+                routePoints.clear();
+            }
+        } catch (Throwable t) {
+            routePoints.clear();
+        }
+    }
+
+    /** 途经点 → 当前主屏地图显示坐标的 JS 数组（[[lat,lng],...]） */
+    private String routeDraftDisplayJson() {
+        double[][] wgs = routePointsWgs84();
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < wgs[0].length; i++) {
+            double[] d = mapGcj ? Coord.fromWgs84(wgs[0][i], wgs[1][i], Coord.GCJ02)
+                    : new double[]{wgs[0][i], wgs[1][i]};
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(String.format(java.util.Locale.US, "[%.6f,%.6f]", d[0], d[1]));
+        }
+        sb.append(']');
+        return sb.toString();
+    }
+
+    /**
+     * 把主屏地图同步成当前路线视图（1.9.20）：
+     * 有规划结果 → 画行驶路线并缩放到可见区域；否则 → 清掉旧预览并把途经点草稿画出来。
+     * 只在「模拟路线」段生效。
+     */
+    private void syncMainMapRouteView() {
+        if (!mapReady || webMap == null || segIndex != SEG_ROUTE) {
+            return;
+        }
+        if (previewLats != null && previewLats.length >= 2) {
+            showRouteOnMainMap();
+            return;
+        }
+        webMap.loadUrl("javascript:clearPreviewPath();setRoutePoints(" + routeDraftDisplayJson() + ",true)");
+    }
+
+    /** 途经点是否与地图回传的一致（忽略自己下发的同步回传） */
+    private boolean sameAsMapRoute(java.util.List<double[]> np) {
+        if (np.size() != routePoints.size()) {
+            return false;
+        }
+        for (int i = 0; i < np.size(); i++) {
+            double[] p = routePoints.get(i);
+            // routePoints 可能在别的坐标系（图层切换后），统一到当前地图显示坐标再比
+            double[] w = routeGcj ? Coord.toWgs84(p[0], p[1], Coord.GCJ02) : p;
+            double[] d = mapGcj ? Coord.fromWgs84(w[0], w[1], Coord.GCJ02) : w;
+            if (Math.abs(d[0] - np.get(i)[0]) > 5e-6 || Math.abs(d[1] - np.get(i)[1]) > 5e-6) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 「＋ 加点」：把地图当前中心加为途经点 */
+    private void addCenterPointToRoute() {
+        if (lastRunning && runModeRoute) {
+            setStatus("路线模拟运行中，先停止再改途经点");
+            return;
+        }
+        if (routePoints.size() >= 8) {
+            setStatus("最多 8 个途经点 · 可先点「撤销」或「清空」");
+            return;
+        }
+        if (!mapReady || webMap == null) {
+            setStatus("地图还没准备好，稍后再点");
+            return;
+        }
+        webMap.loadUrl("javascript:addCenterRoutePoint()");
+    }
+
+    /** 地图回传途经点（点地图加 / 拖圆点 / 撤销 / 清空），坐标为当前图层显示坐标 */
+    private void handleMainMapRoute(String json) {
+        try {
+            if (!mapReady) {
+                return;
+            }
+            if (lastRunning && runModeRoute) {
+                // 运行中不让改路线：把地图还原成当前途经点
+                syncMainMapRouteView();
+                return;
+            }
+            org.json.JSONArray arr = new org.json.JSONArray(json);
+            java.util.List<double[]> np = new java.util.ArrayList<double[]>();
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONArray p = arr.optJSONArray(i);
+                if (p == null || p.length() < 2) {
+                    continue;
+                }
+                double la = p.getDouble(0);
+                double ln = Coord.normLng(p.getDouble(1));
+                if (Math.abs(la) <= 90 && Math.abs(ln) <= 180) {
+                    np.add(new double[]{la, ln});
+                }
+            }
+            if (sameAsMapRoute(np)) {
+                return;
+            }
+            int old = routePoints.size();
+            routePoints.clear();
+            routePoints.addAll(np);
+            routeGcj = mapGcj;
+            invalidatePreview();
+            saveRouteDraft();
+            updateRouteInfo();
+            String msg;
+            if (np.size() == 0) {
+                msg = "已清空路线 · 直接点地图重新添加途经点";
+            } else if (np.size() == old + 1) {
+                msg = "已添加途经点 " + routeNum(np.size()) + " · 共 " + np.size() + " 个点"
+                        + (np.size() < 2 ? "（至少 2 个才能开始）" : "");
+            } else if (np.size() == old - 1) {
+                msg = "已撤销上一点 · 剩 " + np.size() + " 个点";
+            } else {
+                msg = "已更新途经点 · 共 " + np.size() + " 个点";
+            }
+            refreshRouteChips();
+            setStatus(msg);
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private static String routeNum(int n) {
+        String[] nums = {"①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"};
+        return (n >= 1 && n <= nums.length) ? nums[n - 1] : String.valueOf(n);
+    }
+
+    /** 撤销最后一个途经点 */
+    private void undoRoutePointOnMap() {
+        if (lastRunning && runModeRoute) {
+            setStatus("路线模拟运行中，先停止再改途经点");
+            return;
+        }
+        if (routePoints.isEmpty()) {
+            setStatus("还没有途经点 · 直接点地图添加");
+            return;
+        }
+        if (!mapReady || webMap == null) {
+            routePoints.remove(routePoints.size() - 1);
+            invalidatePreview();
+            saveRouteDraft();
+            updateRouteInfo();
+            return;
+        }
+        if (previewLats != null) {
+            // 已规划状态下：先移除 Java 侧最后一点，再让地图把草稿重新画出来
+            routePoints.remove(routePoints.size() - 1);
+            invalidatePreview();
+            saveRouteDraft();
+            updateRouteInfo();
+            syncMainMapRouteView();
+            setStatus(routePoints.isEmpty() ? "已清空路线 · 直接点地图重新添加途经点"
+                    : "已撤销上一点 · 剩 " + routePoints.size() + " 个点");
+            return;
+        }
+        webMap.loadUrl("javascript:undoRoutePoint()");
+    }
+
+    /** 清空全部途经点 */
+    private void clearRoutePointsOnMap() {
+        if (lastRunning && runModeRoute) {
+            setStatus("路线模拟运行中，先停止再改途经点");
+            return;
+        }
+        if (routePoints.isEmpty() && previewLats == null) {
+            setStatus("还没有途经点 · 直接点地图添加");
+            return;
+        }
+        routePoints.clear();
+        invalidatePreview();
+        saveRouteDraft();
+        updateRouteInfo();
+        if (mapReady && webMap != null) {
+            webMap.loadUrl("javascript:clearPreviewPath();setRoutePoints([],true)");
+        }
+        setStatus("已清空路线 · 直接点地图重新添加途经点");
     }
 
     /** 途经点（GCJ-02 或 WGS84，见 routeGcj）→ WGS84 */
@@ -1716,7 +1947,7 @@ public class MainActivity extends Activity {
     private static double polylineLength(double[] lats, double[] lngs) {
         double total = 0;
         for (int i = 1; i < lats.length; i++) {
-            total += MapActivity.distanceMeters(lats[i - 1], lngs[i - 1], lats[i], lngs[i]);
+            total += MapLayers.distanceMeters(lats[i - 1], lngs[i - 1], lats[i], lngs[i]);
         }
         return total;
     }
@@ -1761,11 +1992,11 @@ public class MainActivity extends Activity {
     private void updateRouteInfo() {
         if (tvRouteInfo != null) {
             if (routePoints.size() == 0) {
-                tvRouteInfo.setText("路线：未设置（点卡片上的「＋ 加点」去地图选途经点）");
+                tvRouteInfo.setText("路线：未设置（直接点主屏地图加途经点，或点「＋ 加点」把地图中心加进去）");
             } else {
                 double dist = 0;
                 for (int i = 1; i < routePoints.size(); i++) {
-                    dist += MapActivity.distanceMeters(routePoints.get(i - 1)[0], routePoints.get(i - 1)[1],
+                    dist += MapLayers.distanceMeters(routePoints.get(i - 1)[0], routePoints.get(i - 1)[1],
                             routePoints.get(i)[0], routePoints.get(i)[1]);
                 }
                 int loopPos = spRouteLoop == null ? 0 : spRouteLoop.getSelectedItemPosition();
@@ -1848,7 +2079,16 @@ public class MainActivity extends Activity {
             lastRunning = false;
             runStartWall = 0;
             releaseBinder();
-            clearRouteOnMainMap();
+            if (segIndex == SEG_ROUTE) {
+                // 1.9.20：停在路线段时保留地图上的路线（停完还能看全程）；定位段则清掉预览折线
+                syncMainMapRouteView();
+                // 1.9.20：运行中地图一直跟着模拟位置走，停完顺手把全程缩回视野（避开顶部三件套和底部卡片）
+                if (mapReady && webMap != null && routePoints.size() >= 2) {
+                    webMap.loadUrl("javascript:(function(){try{fitRoute();}catch(e){}})()");
+                }
+            } else {
+                clearRouteOnMainMap();
+            }
             flashStatus("已停止 · 真实定位已恢复", false);
         } else {
             Intent intent = new Intent(this, MockService.class);
@@ -2046,42 +2286,7 @@ public class MainActivity extends Activity {
         setStatus(String.format(java.util.Locale.US, "已粘贴：%.6f, %.6f", ll[0], ll[1]));
     }
 
-    // ------------------------------------------------------------- 地图选址
-
-    /** 地图页用的是高德瓦片（GCJ-02），返回的坐标直接按 GCJ-02 解释 */
-    private void openMapPicker() {
-        openMap(MapActivity.MODE_PICK, REQ_MAP);
-    }
-
-    /** 以当前输入坐标为地图中心打开地图页（pick=选单点，route=选途经点，preview=看已规划路线） */
-    private void openMap(String mode, int requestCode) {
-        openMap(mode, requestCode, null, null, null);
-    }
-
-    private void openMap(String mode, int requestCode, double[] pathLats, double[] pathLngs, String label) {
-        double lat = parseDouble(etLat.getText().toString(), 39.9087);
-        double lng = parseDouble(etLng.getText().toString(), 116.3975);
-        // 先统一成 WGS84，再按地图图层在该位置的坐标系换算成显示坐标（高德=GCJ-02，全球图层=WGS84）
-        int coordType = toCoordType(spCoord.getSelectedItemPosition());
-        double[] wgs = Coord.toWgs84(lat, lng, coordType);
-        double[] show = MapActivity.layerIsGcjAt(this, wgs[0], wgs[1]) ? Coord.fromWgs84(wgs[0], wgs[1], Coord.GCJ02) : wgs;
-        lat = show[0];
-        lng = show[1];
-        Intent intent = new Intent(this, MapActivity.class);
-        intent.putExtra(MapActivity.EXTRA_MODE, mode);
-        intent.putExtra("lat", lat);
-        intent.putExtra("lng", lng);
-        if (pathLats != null && pathLngs != null) {
-            intent.putExtra("pathLats", pathLats);
-            intent.putExtra("pathLngs", pathLngs);
-            intent.putExtra("label", label);
-        }
-        if (requestCode == 0) {
-            startActivity(intent);
-        } else {
-            startActivityForResult(intent, requestCode);
-        }
-    }
+    // ------------------------------------------------------------- 地图选址（1.9.20：已合并进主屏全屏地图）
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -2091,61 +2296,6 @@ public class MainActivity extends Activity {
                 handleImportResult(data);
             }
             return;
-        }
-        if (requestCode == REQ_ROUTE) {
-            if (resultCode != RESULT_OK || data == null) {
-                return;
-            }
-            double[] lats = data.getDoubleArrayExtra("lats");
-            double[] lngs = data.getDoubleArrayExtra("lngs");
-            if (lats == null || lngs == null || lats.length < 2) {
-                return;
-            }
-            routePoints.clear();
-            for (int i = 0; i < lats.length; i++) {
-                routePoints.add(new double[]{lats[i], Coord.normLng(lngs[i])}); // 1.9.18：经度归一
-            }
-            routeGcj = "gcj".equals(data.getStringExtra("crs"));
-            previewLats = null;
-            previewLngs = null;
-            previewLabel = null;
-            updateRouteInfo();
-            closeSheet();
-            setSegment(SEG_ROUTE);
-            refreshRouteChips();
-            setStatus("已选取路线：" + lats.length + " 个途经点（" + (routeGcj ? "GCJ-02" : "WGS84") + "），点「开始路线模拟」即可");
-            return;
-        }
-        if (requestCode != REQ_MAP || resultCode != RESULT_OK || data == null) {
-            return;
-        }
-        double lat = data.getDoubleExtra("lat", Double.NaN);
-        double lng = data.getDoubleExtra("lng", Double.NaN);
-        if (Double.isNaN(lat) || Double.isNaN(lng)) {
-            return;
-        }
-        boolean gcj = "gcj".equals(data.getStringExtra("crs"));
-        lng = Coord.normLng(lng); // 1.9.18：经度归一
-        coordSync = true;
-        etLat.setText(String.format(java.util.Locale.US, "%.6f", lat));
-        etLng.setText(String.format(java.util.Locale.US, "%.6f", lng));
-        // 输入坐标系对齐地图图层的坐标系（高德=GCJ-02，Esri/OSM=WGS84）
-        spCoord.setSelection(gcj ? 0 : 1);
-        coordSync = false;
-        Prefs.saveLastInput(this, etLat.getText().toString(), etLng.getText().toString(),
-                etAlt.getText().toString(), spCoord.getSelectedItemPosition());
-        resetGeoState();
-        refreshLocCard();
-        reverseGeocode(false);
-        if (mapReady && webMap != null) {
-            pushMarkerFromInputs(true);
-        }
-
-        if (lastRunning && binder != null) {
-            // 运行中从地图改点：直接热更新注入坐标
-            doStart();
-        } else {
-            setStatus("已从地图选取：" + String.format(java.util.Locale.US, "%.6f, %.6f（%s）", lat, lng, gcj ? "GCJ-02" : "WGS84"));
         }
     }
 
@@ -2286,6 +2436,8 @@ public class MainActivity extends Activity {
                 routePoints.add(new double[]{p.lat, p.lng});
             }
             routeGcj = false; // GPX/KML 按 WGS84 处理
+            invalidatePreview();
+            saveRouteDraft(); // 超过 8 个点的轨迹自动不存草稿
             updateRouteInfo();
             closeSheet();
             setSegment(SEG_ROUTE);
@@ -2323,13 +2475,18 @@ public class MainActivity extends Activity {
                 double lng = parseDouble(etLng.getText().toString(), 116.3975);
                 int type = toCoordType(spCoord.getSelectedItemPosition());
                 double[] w = Coord.toWgs84(lat, lng, type);
-                mapGcj = MapActivity.layerIsGcjAt(MainActivity.this, w[0], w[1]);
+                mapGcj = MapLayers.layerIsGcjAt(MainActivity.this, w[0], w[1]);
                 double[] d = mapGcj ? Coord.fromWgs84(w[0], w[1], Coord.GCJ02) : w;
                 int layer = Prefs.getInt(MainActivity.this, Prefs.KEY_MAP_LAYER, 0);
                 view.loadUrl(String.format(java.util.Locale.US, "javascript:init(%.6f,%.6f,'home',%d,%s,%s)",
                         d[0], d[1], layer,
-                        MapActivity.jsString(MapActivity.layerSpecJson()),
-                        MapActivity.jsString(Geo.polygonsJson())));
+                        MapLayers.jsString(MapLayers.layerSpecJson()),
+                        MapLayers.jsString(Geo.polygonsJson())));
+                // 1.9.20：如果当前就在「模拟路线」段（WebView 被回收重建也走这里），初始化完立刻切回路线编辑态并重画路线
+                if (segIndex == SEG_ROUTE) {
+                    view.loadUrl("javascript:setHomeRoute(true)");
+                    syncMainMapRouteView();
+                }
             }
 
             /** 所有瓦片请求走本地缓存层（APK 内置离线包 → 文件缓存 → 联网） */
@@ -2351,9 +2508,9 @@ public class MainActivity extends Activity {
         btnLayer.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                String[] names = new String[MapActivity.LAYERS.length];
+                String[] names = new String[MapLayers.LAYERS.length];
                 for (int i = 0; i < names.length; i++) {
-                    names[i] = MapActivity.LAYERS[i].name;
+                    names[i] = MapLayers.LAYERS[i].name;
                 }
                 new AlertDialog.Builder(MainActivity.this)
                         .setTitle("选择地图图层")
@@ -2417,14 +2574,14 @@ public class MainActivity extends Activity {
 
     /** 主屏切图层：坐标系变化时把输入坐标与蓝点换算到新坐标系 */
     private void applyMainLayer(int which) {
-        if (!mapReady || which < 0 || which >= MapActivity.LAYERS.length) {
+        if (!mapReady || which < 0 || which >= MapLayers.LAYERS.length) {
             return;
         }
         double lat = parseDouble(etLat.getText().toString(), 39.9087);
         double lng = parseDouble(etLng.getText().toString(), 116.3975);
         int type = toCoordType(spCoord.getSelectedItemPosition());
         double[] w = Coord.toWgs84(lat, lng, type);
-        boolean newGcj = MapActivity.LAYERS[which].subAt(w[0], w[1]).gcj();
+        boolean newGcj = MapLayers.LAYERS[which].subAt(w[0], w[1]).gcj();
         if (newGcj != mapGcj) {
             double[] d = newGcj ? Coord.fromWgs84(w[0], w[1], Coord.GCJ02) : w;
             etLat.setText(String.format(java.util.Locale.US, "%.6f", d[0]));
@@ -2441,7 +2598,7 @@ public class MainActivity extends Activity {
         resetGeoState();
         refreshLocCard();
         reverseGeocode(false);
-        showRouteOnMainMap(); // 图层坐标系可能变化，重画行驶路线
+        syncMainMapRouteView(); // 1.9.20：图层坐标系可能变化，重画路线草稿或行驶路线
     }
 
     /** 智能图层跨境（JS onRegion）：坐标系变化时保持注入点不动，整体换算 */
@@ -2463,7 +2620,7 @@ public class MainActivity extends Activity {
         resetGeoState();
         refreshLocCard();
         reverseGeocode(false);
-        showRouteOnMainMap(); // 坐标系变化，重画行驶路线
+        syncMainMapRouteView(); // 1.9.20：坐标系变化，重画路线草稿或行驶路线
     }
 
     /** 按缩放级别与纬度更新左下角比例尺（约 100 屏幕像素对应的距离） */
@@ -2563,6 +2720,8 @@ public class MainActivity extends Activity {
         chipRouteAdd = (TextView) findViewById(R.id.chipRouteAdd);
         btnRouteViewLink = (TextView) findViewById(R.id.btnRouteViewLink);
         btnRouteFavLink = (TextView) findViewById(R.id.btnRouteFavLink);
+        btnRouteUndo = (TextView) findViewById(R.id.btnRouteUndo);
+        btnRouteClear = (TextView) findViewById(R.id.btnRouteClear);
         btnPrimaryRoute = (TextView) findViewById(R.id.btnPrimaryRoute);
         tabLocate = findViewById(R.id.tabLocate);
         tabLog = findViewById(R.id.tabLog);
@@ -2743,6 +2902,18 @@ public class MainActivity extends Activity {
                 saveRouteFavorite();
             }
         });
+        btnRouteUndo.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                undoRoutePointOnMap();
+            }
+        });
+        btnRouteClear.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                clearRoutePointsOnMap();
+            }
+        });
         chipRouteMode.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -2771,7 +2942,7 @@ public class MainActivity extends Activity {
         chipRouteAdd.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                openMap(MapActivity.MODE_ROUTE, REQ_ROUTE);
+                addCenterPointToRoute();
             }
         });
         View.OnClickListener closeClick = new View.OnClickListener() {
@@ -2943,6 +3114,7 @@ public class MainActivity extends Activity {
     // ---------------- 顶部三件套 / 分段 / 底部 tab ----------------
 
     private void setSegment(int seg) {
+        int prev = segIndex;
         segIndex = seg == SEG_ROUTE ? SEG_ROUTE : SEG_LOCATE;
         boolean onL = segIndex == SEG_LOCATE;
         cardLocate.setVisibility(onL ? View.VISIBLE : View.GONE);
@@ -2951,6 +3123,22 @@ public class MainActivity extends Activity {
         segRoute.setBackgroundResource(onL ? 0 : R.drawable.ui_bg_seg_on);
         segLocate.setTextColor(onL ? 0xFFFFFFFF : 0xFF475569);
         segRoute.setTextColor(onL ? 0xFF475569 : 0xFFFFFFFF);
+        // 1.9.20：主屏地图跟着分段切换 —— 定位段=单点图钉；模拟路线段=隐藏图钉、直接点地图加途经点
+        if (mapReady && webMap != null) {
+            if (onL) {
+                webMap.loadUrl("javascript:setHomeRoute(false)");
+                if (prev == SEG_ROUTE) {
+                    pushMarkerFromInputs(false); // 把单点图钉放回来
+                }
+            } else {
+                webMap.loadUrl("javascript:setHomeRoute(true)");
+                syncMainMapRouteView();
+                // 1.9.20：切进路线段时把已有途经点/草稿缩到可见区域（避开顶部三件套和底部卡片）
+                if (!lastRunning && (previewLats != null ? previewLats.length >= 2 : routePoints.size() >= 2)) {
+                    webMap.loadUrl("javascript:(function(){try{fitRoute();}catch(e){}})()");
+                }
+            }
+        }
         refreshCapsule();
         refreshPrimary();
         if (!onL) {
@@ -3000,7 +3188,11 @@ public class MainActivity extends Activity {
             return;
         }
         if (segIndex == SEG_ROUTE && tabIndex == TAB_LOCATE) {
-            openMap(MapActivity.MODE_ROUTE, REQ_ROUTE);
+            if (previewLats != null || routePoints.size() >= 2) {
+                openPreview(); // 缩放看全程
+            } else {
+                showHint("直接点地图上的位置添加途经点，至少 2 个才能开始");
+            }
             return;
         }
         if (tabIndex == TAB_LOCATE) {
@@ -3164,11 +3356,11 @@ public class MainActivity extends Activity {
             } else if (routePoints.size() == 1) {
                 dot = R.drawable.ui_bg_dot_orange;
                 color = 0xFFB45309;
-                text = "路线需至少 2 个点 · 继续加点";
+                text = "路线需至少 2 个点 · 再点地图加点";
             } else {
                 dot = R.drawable.ui_bg_dot_gray;
                 color = 0xFF475569;
-                text = "未设置路线 · 点此去地图选途经点";
+                text = "未设置路线 · 直接点地图加途经点";
             }
         } else {
             double lat = parseDouble(etLat == null ? "" : etLat.getText().toString(), Double.NaN);
@@ -3347,21 +3539,17 @@ public class MainActivity extends Activity {
         int n = routePoints.size();
         String[] nums = {"①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"};
         if (n == 0) {
-            TextView c = makeChip("＋ 去地图选途经点", R.drawable.ui_bg_chip_blue, 0xFF1D4ED8);
+            // 1.9.20：不再有「去地图选途经点」的跳转，提示直接在主屏地图上点
+            TextView c = makeChip("点地图加途经点（至少 2 个）", R.drawable.ui_bg_chip_blue, 0xFF1D4ED8);
             c.setOnClickListener(new View.OnClickListener() {
-
                 @Override
-
                 public void onClick(View v) {
-
-                    openMap(MapActivity.MODE_ROUTE, REQ_ROUTE);
-
+                    showHint("直接点地图上的位置添加途经点；点「＋ 加点」可把地图中心加进去");
                 }
-
             });
             nodes.addView(c);
         } else {
-            int show = Math.min(n, 5);
+            int show = Math.min(n, 6);
             for (int i = 0; i < show; i++) {
                 double[] p = routePoints.get(i);
                 String role = i == 0 ? "起点" : (i == n - 1 ? "终点" : "途经");
@@ -3370,19 +3558,8 @@ public class MainActivity extends Activity {
                 int bg = i == 0 ? R.drawable.ui_bg_chip_blue
                         : (i == n - 1 ? R.drawable.ui_bg_chip_green : R.drawable.ui_bg_chip_slate);
                 int col = i == 0 ? 0xFF1D4ED8 : (i == n - 1 ? 0xFF059669 : 0xFF475569);
-                TextView c = makeChip(txt, bg, col);
-                c.setOnClickListener(new View.OnClickListener() {
-
-                    @Override
-
-                    public void onClick(View v) {
-
-                        openMap(MapActivity.MODE_ROUTE, REQ_ROUTE);
-
-                    }
-
-                });
-                nodes.addView(c);
+                // 1.9.20：节点 chip 只做展示（点屏幕上的圆点可拖动，撤销/清空用下面的按钮）
+                nodes.addView(makeChip(txt, bg, col));
             }
             if (n > show) {
                 nodes.addView(makeChip("… 共 " + n + " 点", R.drawable.ui_bg_chip_slate, 0xFF475569));
@@ -3423,12 +3600,22 @@ public class MainActivity extends Activity {
             }
         }
 
+        boolean hasPreview = previewLats != null && previewLats.length >= 2;
         if (btnRouteViewLink != null) {
-            String label = TextUtils.isEmpty(previewLabel) ? "已规划路线" : previewLabel;
-            if (label.length() > 10) {
-                label = label.substring(0, 10) + "…";
-            }
-            btnRouteViewLink.setText("查看" + label + " ›");
+            btnRouteViewLink.setText("看全程 ⤢");
+            btnRouteViewLink.setTextColor((hasPreview || n >= 2) ? 0xFF2563EB : 0xFF94A3B8);
+        }
+        if (btnRouteFavLink != null) {
+            btnRouteFavLink.setText("收藏路线");
+            btnRouteFavLink.setTextColor(n >= 2 ? 0xFF2563EB : 0xFF94A3B8);
+        }
+        if (btnRouteUndo != null) {
+            btnRouteUndo.setText("↶ 撤销");
+            btnRouteUndo.setTextColor((n > 0 || hasPreview) ? 0xFF475569 : 0xFF94A3B8);
+        }
+        if (btnRouteClear != null) {
+            btnRouteClear.setText("清空");
+            btnRouteClear.setTextColor((n > 0 || hasPreview) ? 0xFF475569 : 0xFF94A3B8);
         }
         refreshPrimary();
         refreshCapsule();
@@ -4107,7 +4294,7 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------ 主屏「实际当前位置」
-    // 复刻 MapActivity.locateReal：模拟停止时现场定位；运行中回放开模拟前记录的真实位置
+    // 复刻 MapLayers.locateReal：模拟停止时现场定位；运行中回放开模拟前记录的真实位置
 
     private void locateRealMain() {
         if (MockService.isMockRunning()) {
@@ -4231,10 +4418,10 @@ public class MainActivity extends Activity {
         boolean force = forcePack;
         forcePack = false;
         int layer = Prefs.getInt(this, Prefs.KEY_MAP_LAYER, 0);
-        if (layer < 0 || layer >= MapActivity.LAYERS.length) {
+        if (layer < 0 || layer >= MapLayers.LAYERS.length) {
             layer = 0;
         }
-        MapActivity.Sub sub = MapActivity.LAYERS[layer].subAt(cLat, cLng);
+        MapLayers.Sub sub = MapLayers.LAYERS[layer].subAt(cLat, cLng);
         if (sub == null) {
             setStatus("当前视野暂无匹配图层");
             return;
@@ -4261,7 +4448,7 @@ public class MainActivity extends Activity {
 
     /** 返回 {total, missing}，任一超过 20000 张返回 {20001, 20001}（复刻 MapActivity 逻辑） */
     private int[] countMissing(int zMin, int zMax) {
-        MapActivity.Sub sub = activeSub;
+        MapLayers.Sub sub = activeSub;
         int total = 0, missing = 0, subIdx = 0;
         for (int z = zMin; z <= zMax; z++) {
             int[] r = tileRange(z);
@@ -4307,7 +4494,7 @@ public class MainActivity extends Activity {
 
     /** 后台线程逐张拉取缺失瓦片，进度写地图状态条；force=true 时忽略已有文件整片重下 */
     private void startPack(final int zMin, final int zMax, final int total, final int expected, final boolean force) {
-        final MapActivity.Sub sub = activeSub;
+        final MapLayers.Sub sub = activeSub;
         final android.content.Context ctx = getApplicationContext();
         final int[][] ranges = new int[zMax - zMin + 1][];
         for (int z = zMin; z <= zMax; z++) {
@@ -4417,6 +4604,10 @@ public class MainActivity extends Activity {
                             selfPick--;
                             return;
                         }
+                        // 1.9.20：「模拟路线」段里点地图由 onRoute 处理；这里顺手挡掉地图初始化 setMarker 的回传
+                        if (segIndex == SEG_ROUTE) {
+                            return;
+                        }
                         coordSync = true;
                         etLat.setText(String.format(java.util.Locale.US, "%.6f", lat));
                         etLng.setText(String.format(java.util.Locale.US, "%.6f", lng));
@@ -4441,6 +4632,28 @@ public class MainActivity extends Activity {
                     } catch (Throwable ignore) {
                         // 忽略非法值
                     }
+                }
+            });
+        }
+
+        /** 1.9.20：主屏「模拟路线」段——点地图加途经点 / 拖圆点 / 撤销 / 清空 后回传（当前图层显示坐标） */
+        @JavascriptInterface
+        public void onRoute(final String json) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    handleMainMapRoute(json);
+                }
+            });
+        }
+
+        /** 1.9.20：主屏途经点已满 8 个 */
+        @JavascriptInterface
+        public void onRouteFull() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    setStatus("最多 8 个途经点 · 可先点「撤销」或「清空」");
                 }
             });
         }

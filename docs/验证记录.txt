@@ -1,39 +1,39 @@
-定位模拟器 v1.9.19 验证记录
-APK：dist\定位模拟器-1.9.19.apk（6,379,137 字节，SHA-256 DE4B579F7DB998DC2BCEDCA5EE30B52885CF856ADC5C9E7FFCAFCB44FCF1C37A）
-versionCode 36 / versionName 1.9.19；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与历史一致）
+定位模拟器 v1.9.20 验证记录
+APK：dist\定位模拟器-1.9.20.apk（6,366,776 字节，SHA-256 56D3DABA03D80AD17F681867B55E1138CA36E34AA474795E16BFFC60C246602B）
+versionCode 37 / versionName 1.9.20；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与历史一致）
 设备：OPPO PHM110（Android 15 / SDK 35，1080x2412），adb serial 995a270f
-日期：2026-12-19
+日期：2026-12-20
 
-本次内容（1.9.19 改版草案第一批落地）
-- 资源：新增约 45 个 ui_* drawable；重写 activity_main.xml（全屏地图 + 顶部三件套 + 右侧圆钮 + 底部定位卡/路线卡 + 底部三栏 + 底部弹层宿主 sheetHost 含 scrim）；styles.xml 浅色状态栏；dialog_favorites.xml；新增 GeoSearch.java（高德 inputtips + 逆地理编码）、Prefs.java 增加最近搜索存取；MainActivity 增加「设置」的 windowSoftInputMode=adjustResize。
-- MainActivity.java：新增 bindViews / setupNewUi / setupCardHandle / setSegment / switchTab / refreshTabBar / onCapsuleClick / openSheet / closeSheet / hideKeyboard / flashStatus / showHint / refreshCapsule / refreshLocCard / refreshPrimary / refreshRouteChips / pickRouteMode / pickRouteLoop / editFoldCount / openManualSheet / pasteToManualSheet / commitManualInputs / copyCoord / isMockAppSelected / refreshWarn / addInjectLog / refreshLogPage / resetGeoState / reverseGeocode / openSearchSheet / updateClipboardChip / doSearch / showRecentSearches / applyGcjPoint / applySearchCoord 等；移除旧的 setStatus 面板逻辑与 setupTabs/togglePanel（「底部三栏」到「主屏实际当前位置」之间整块替换）；lambda 全部改为匿名内部类（javac -bootclasspath android.jar 编译）。
-- map.html：pin 与 previewLine 改 #2563EB，legend 恒隐藏。
-- AndroidManifest.xml：versionCode 36 / versionName 1.9.19；MainActivity windowSoftInputMode=adjustResize。
-- 首轮真机测试后修的小问题：
-  1) sheetHost 加 elevation=30dp（原先被 tabBar elevation=12dp 盖住底部按钮，手动输入弹层的「粘贴坐标/确定并定位」不可见）；
-  2) MainActivity 设 adjustResize，键盘弹出时弹层整体上移，按钮不被遮挡；
-  3) hideKeyboard 同时用 etSearch token 隐藏并 clearFocus；
-  4) applyGcjPoint / applySearchCoord / onPick / pasteCoordinate / commitManualInputs 结束后若不在「定位」段自动切回；
-  5) tvFavBadge 加 elevation=6dp（角标被圆钮盖住只露一半）；
-  6) 设置页 4 个 Spinner 宽度 170dp→190dp（「GCJ-02（高德）」不再截断为「GCJ-02（高..」）；
-  7) handleLocate / handleRoute 由 36×4dp 的 View 改为 88×22dp 的 FrameLayout 触控盒（内含 36×4dp 药丸），一点即折叠。
-- build-apk.ps1 构建成功：dist\定位模拟器-1.9.19.apk 6,379,137 字节。
+本次内容（1.9.20：路线模拟改版 + 去掉老版蓝顶选点页）
+- 删除：MapActivity.java、res/layout/activity_map.xml；AndroidManifest 去掉 MapActivity 条目，版本 37 / 1.9.20。
+- 新增：MapLayers.java（承接原 MapActivity 的图层表 LAYERS / 子图层 Sub / polys / layerIsGcjAt / layerSpecJson / jsString / distanceMeters 等静态定义与工具，MainActivity 22 处 + MockService 1 处引用同步替换）。
+- Prefs.java：新增路线草稿 KEY_ROUTE_DRAFT=route_draft_v1920，loadRouteDraft / saveRouteDraft，格式 gcj|lat,lng;lat,lng（最多 8 点）。
+- map.html：新增 homeRoute 模式（home 下点地图 → addRoutePoint 编号圆点+折线）；addCenterRoutePoint（＋加点=地图中心）；通知桥 Android.onRoute(JSON) / Android.onRouteFull()；setRoutePoints(arr,silent)；setHomeRoute(on)（进路线段隐藏单点图钉，回定位段清草稿折线与预览）；fitRoute()（已规划折线优先，其次草稿，fitBounds paddingTopLeft[30,200] / paddingBottomRight[86,390] maxZoom17，避开顶部三件套/右侧圆钮/底部卡片）；预览与编号统一 #2563EB / 终点 #059669。
+- MainActivity.java：onCreate 恢复路线草稿；refreshRouteChips 重写（空态提示「点地图加途经点（至少 2 个）」、节点 chip 纯展示最多 6 枚 + …共 N 点、底部四等宽操作位「看全程 ⤢ / 收藏路线 / ↶ 撤销 / 清空」、未就绪置灰）；「＋ 加点」chip 调 addCenterPointToRoute()；新增 syncMainMapRouteView / handleMainMapRoute / sameAsMapRoute / undoRoutePointOnMap / clearRoutePointsOnMap / invalidatePreview / saveRouteDraft / routeDraftDisplayJson；setSegment 切段同步地图（定位段恢复单点图钉，路线段隐藏图钉并 fit 已有路线）；onCapsuleClick 路线段直接看全程；openPreview 不再跳页改 fitRoute；stopMock 停止后在路线段保留路线并 fit 全程；requestThenStartRoute 加 routePlanning 守卫；MainMapBridge 新增 onRoute / onRouteFull 与 onPick 的 SEG_ROUTE 守卫。
+- activity_main.xml：chipRouteAdd 从参数行末尾挪到最前，改为主色蓝底白字 32dp（ui_bg_btn_primary，13sp 粗体，padding 14dp）；路线卡链接行改为 4 个 weight=1 的等宽操作位（btnRouteViewLink / btnRouteFavLink / btnRouteUndo / btnRouteClear）；tvToast 从底部 bottom|center 改 top|center（marginTop 196dp）不再盖卡片。
+- proguard-rules.pro：删除 MapActivity / MapActivity$Bridge 的 keep 规则。
+- build-apk.ps1 构建成功：dist\定位模拟器-1.9.20.apk 6,366,776 字节（classes.dex SHA-256 48B5FBC062544814285AB1C57EC4B03AAA470128D33EEDB9BDC6C0271B393825，完整性自洽检查 OK）。
 
 真机验证（OPPO PHM110 / Android 15，覆盖安装 install -r：Success）
-1) 主界面：全屏地图、搜索胶囊、定位/模拟路线分段、状态胶囊、右侧三圆钮（收藏夹角标 3、图层、实际位置）、定位卡（地名/地址 + 坐标/海拔/精度 chip + 手动输入/粘贴 + 开始定位）；逆地理编码成功（郢城镇·荆州站 / 荆州沙市机场 / 深水埗区·通州大厦）。
-2) 搜索弹层：输入 22.325231,114.163206 触发坐标识别行（按 GCJ-02 解释），点击后地图跳到香港西九龙，状态胶囊「已选点：22.325231, 114.163206」，最近搜索写入。
-3) 开始定位：胶囊「运行中 · 注入 22.327961, 114.158208」（WGS84），卡片副标题「● 运行中 00:00:0x · 100 ms/次」，主按钮变红「停止并恢复真实定位」；悬浮窗「模拟中 … 停止/关闭」；点悬浮窗「停止」恢复「▶ 开始定位」。
-4) 手动输入弹层（修复后）：四格完整可见、键盘弹出时弹层整体上移、底部「粘贴坐标 / 确定并定位」可见；把纬度改为 39.9042 点「确定并定位」→ 键盘收起、弹层关闭、状态胶囊「已应用 39.904200, 114.163206」、逆地理编码「揣骨疃镇 河北省张家口市阳原县揣骨疃镇」、地图图钉移动、心形为未收藏空心。
-5) 路线：地图页依次点 2 个途经点 → 确定路线 → 回到主界面路线段，出现「① 起点 39.906,114.162」「② 终点 39.906,114.163」chips，主按钮「开始路线模拟」可用；开始后胶囊「运行中 · 10% · 剩余 99 m」→「65% · 剩余 39 m」，地图「起/终/模拟位置」随进度移动，悬浮窗「汽车 去程 xx% / 坐标 / 进度条 停止 关闭」；到终点后自动「回程 xx%」；悬浮窗停止后胶囊「已规划 · 0.1 km · 约 1 分钟」，主按钮回「开始路线模拟」。
-6) 实测与日志：当前状态卡（未运行·真实定位 / 模式 — / 注入坐标 WGS84 — / 进度剩余速度 —）；最近注入记录逐秒路线行（23:17:33 路线 84% 39.905165, 114.156654 … 23:17:46 路线 50% 39.905153, 114.156215）与定点行（23:10:31 定点 22.327961, 114.158208）；清空入口可见。
-7) 设置：模拟参数四个下拉完整显示「GCJ-02（高德）/ 完整 / 不开启 / 100 ms」；悬浮窗与系统（悬浮窗已授权 / 地图页 / 模拟位置设置）；离线地图包（内置荆州城区 z10–15 1138 张，本机缓存 3637 张 44.4 MB）。
-8) 收藏：点定位卡心形 → 红心 + 提示「已收藏 · 长按心形可改备注」，长按弹「修改备注 / 删除此收藏 / 取消」；收藏夹弹层标题「收藏夹 · 位置 3 · 路线 0」，含「位置收藏 3 / 路线收藏 0」分页、搜索框、3 条收藏；点首条「飞机场 · 30.293010,112.447763」弹层关闭、地图定位荆州沙市机场、心形红心。
-9) 折叠把手：定位卡点把手 → 折叠为「把手 + 地名/地址 + 心形 + 开始定位」，再点（折叠后把手随卡片下移）→ 恢复完整卡片。
-10) 地图点选：点地图空白处 → 状态胶囊「已选点 · 39.905664, 114.162841」、逆地理编码「揣骨疃镇」、卡片坐标同步。
-说明：屏幕左上角黄绿「60/120」为 OPPO 系统帧率叠层，非本应用问题。
-未覆盖的手测项：搜索弹层中文关键词 inputtips 联想（本轮仅用坐标直搜验证）、未选模拟应用时的警告条样式。
+1) 启动进入「定位」段正常：全屏地图、单点图钉、地名卡片（高阳镇·南海加油站 30.744282,112.458042 附近）、开始定位主按钮。
+2) 点「模拟路线」段：单点图钉消失；胶囊「未设置路线 · 直接点地图加途经点」；路线卡参数行最前为蓝底白字「＋ 加点」，其后 汽车·40 km/h｜直线连点｜循环；底部「看全程 ⤢｜收藏路线｜↶ 撤销｜清空」全可见（未就绪时灰字）。
+3) 直接点地图 2 次：地图出现蓝色连线与 ①（蓝）②（绿）编号圆点；胶囊「已添加途经点 ② · 共 2 个点」；节点 chips「① 起点 30.747,112.457」「② 终点 30.747,112.460」；「看全程/收藏路线/撤销/清空」变可点。
+4) 点「＋ 加点」：以地图中心新增 ③，② 由终点变「途经」，③ 为「终点」；胶囊「已添加途经点 ③ · 共 3 个点」。
+5) 点「↶ 撤销」：③ 移除，恢复 2 点，② 变回终点；提示「已撤销上一点 · 剩 2 个点」。
+6) 开始路线模拟（直线连点）：运行 7%→18%→…… 剩余 309 m→273 m；地图「起/模拟位置/终」随进度移动；悬浮窗「汽车 去程 10%…20%」；点悬浮窗「停止」→ 胶囊「已规划 · 0.3 km · 约 1 分钟」、主按钮回「开始路线模拟」、地图保留路线并自动缩回全程视野（随后修复 padding 后复测 起/终 均在安全区内）。
+7) 切「定位」段：路线折线与编号点隐藏，恢复单点图钉与定位卡；切回「模拟路线」：已规划路线与节点 chips 恢复并自动 fit。
+8) 点「清空」：地图路线与点清空；胶囊「已清空路线 · 直接点地图重新添加途经点」；chips 回空态提示；四个操作位恢复灰字。
+9) 草稿持久化：再点 2 点 → adb am force-stop 强杀 → 重开进入「模拟路线」：胶囊「已选路线 · 2 个点」、地图 ①② 与连线恢复、chips 恢复。
+10) 拖圆点：从 ① 长按拖到新位置松手 → 坐标更新「已更新途经点 · 共 2 个点」。
+11) 「看全程 ⤢」：fit 后 ①② 均在安全区内（顶部三件套下方、底部卡片上方、右侧圆钮左侧）；修复前 padding 用了 470/780 导致 ② 压卡片边缘，改为 200/390 后留白舒适。
+12) 沿道路模式（汽车·沿道路·循环）：高德/OSRM 规划成功并运行（去程/回程切换、悬浮窗「汽车·沿道路 去程 xx%」、剩余里程递减），悬浮窗停止正常，无崩溃。
+13) 日志检查：logcat 无 AndroidRuntime 异常。
+说明：
+- 左上角绿/黄「120」为 OPPO 系统帧率叠层，非本应用问题。
+- 沿道路在本测试点（乡村道路）会把偏离路网的点吸附到最近可行驶道路：规划结果（0.1 km）比两点直线（0.26 km）短、起终点坐标重合只看到「终」标记，为路网数据吸附所致；切「直线连点」正常显示 ①② 与折线。
+- 未覆盖手测：往返 N 次模式与单次模式在本版下的组合、GPX 导入超 8 点、保存为收藏路线、图层切换时草稿坐标换算。
 
 产物
-- 定位模拟器-1.9.19.apk（6,379,137 字节）
-- 定位模拟器-1.9.19-APK压缩包.zip（6,212,962 字节，APK + 1.9.19 更新说明.txt）
-- 截图：D:\REA\work\v1919_1.png … v1919_40.png（主界面/搜索/运行/手动/路线/日志/设置/收藏/折叠）
+- 定位模拟器-1.9.20.apk（6,366,776 字节）
+- 定位模拟器-1.9.20-APK压缩包.zip（APK + 1.9.20 更新说明.txt）
+- 截图：D:\REA\work\t1920_2.png（路线段空态）、t1920_3.png（直点地图 2 点）、t1920_4.png（＋加点）、t1920_5.png（撤销）、t1920_8.png（停止后保留路线）、t1920_12.png（强杀重开草稿仍在）、t1920_17.png（看全程）、t1920_19.png（停止自动 fit）、t1920_25.png（沿道路停止）、t1920_31.png（最终包冒烟）

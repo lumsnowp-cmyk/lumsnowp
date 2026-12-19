@@ -329,7 +329,7 @@ public class MockService extends Service {
         double[] cum = new double[n];
         double total = 0;
         for (int i = 1; i < n; i++) {
-            total += MapActivity.distanceMeters(lats[i - 1], lngs[i - 1], lats[i], lngs[i]);
+            total += MapLayers.distanceMeters(lats[i - 1], lngs[i - 1], lats[i], lngs[i]);
             cum[i] = total;
         }
         if (total < 1) {

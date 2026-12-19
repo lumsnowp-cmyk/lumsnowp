@@ -63,11 +63,11 @@
   .num-icon { background: none; border: none; }
   .num {
     width: 28px; height: 28px; box-sizing: border-box; border-radius: 50%;
-    background: #1565C0; color: #fff; border: 2px solid #fff;
+    background: #2563EB; color: #fff; border: 2px solid #fff;
     box-shadow: 0 1px 4px rgba(0,0,0,.5);
     font: bold 14px/24px sans-serif; text-align: center;
   }
-  .num.end { background: #2E7D32; }
+  .num.end { background: #059669; }
   /* 1.9.19：主屏不再显示左上角图例（选点卡已说明颜色语义） */
   /* 实际位置：绿点 + 精度圈 */
   .me-icon { background: none; border: none; }
@@ -96,7 +96,8 @@
   var layerIndex = 0, curSub = null, region = '';
 
   var map = null, marker = null, baseLayer = null, labelLayer = null;
-  var mode = 'pick';            // 'pick' 单点选址 | 'route' 路线途经点 | 'preview' 路线预览
+  var mode = 'pick';            // 'pick' 单点选址 | 'route' 路线途经点 | 'preview' 路线预览 | 'home' 主屏全屏地图
+  var homeRoute = false;        // 主屏（home）当前处于「模拟路线」段：点地图 = 加途经点
   var pts = [], line = null, routeMarkers = [];
   var previewLine = null, previewMarkers = [], currentDot = null;
 
@@ -124,6 +125,8 @@
     // 1.9.12：WebView 被系统回收后重新加载页面会再走一次 init，先拆掉旧实例，避免"两个地图叠一起"或地图空白
     if (map) { try { map.remove(); } catch (e) { } map = null; marker = null; realDot = null; realRing = null; currentDot = null; }
     mode = m || 'pick';
+    homeRoute = false;
+    pts = []; line = null; routeMarkers = []; previewLine = null; previewMarkers = [];
     lng = normLng(lng);
     // 每次进页面先清掉上一次残留的模拟点 / 实际点，保证地图上只有一个目标图钉
     resetOverlays();
@@ -141,7 +144,12 @@
     setLayer(typeof layer === 'number' ? layer : 0);
     map.on('click', function (e) {
       if (mode === 'route') addRoutePoint(e.latlng);
-      else if (mode === 'pick' || mode === 'home') setMarker(e.latlng);
+      else if (mode === 'home') {
+        // 1.9.20：主屏「模拟路线」段直接点地图加途经点；「定位」段仍是选单点
+        if (homeRoute) addRoutePoint(e.latlng);
+        else setMarker(e.latlng);
+      }
+      else if (mode === 'pick') setMarker(e.latlng);
     });
     // 智能图层：地图中心跨过国境时自动换源（并通知 Java 换算坐标系）
     map.on('moveend', function () {
@@ -215,20 +223,34 @@
 
   // ---------------------------------------------------------------- 路线途经点
   function addRoutePoint(latlng) {
+    // 主屏最多 8 个途经点（卡片 chips ①~⑧）；「＋ 加点」按钮超出上限时由 Java 侧提示
+    if (mode === 'home' && pts.length >= 8) {
+      if (window.Android && Android.onRouteFull) Android.onRouteFull();
+      return;
+    }
+    if (mode === 'home') clearPreviewPath();
     pts.push({ lat: latlng.lat, lng: latlng.lng });
     redrawRoute();
-    if (pts.length === 1) map.setView(latlng, Math.max(map.getZoom(), 16));
+    if (mode === 'route' && pts.length === 1) map.setView(latlng, Math.max(map.getZoom(), 16));
     notifyRoute();
+  }
+
+  /** 1.9.20：主屏「＋ 加点」——把地图当前中心加为途经点（先拖动地图对准位置再点） */
+  function addCenterRoutePoint() {
+    if (!map) return;
+    addRoutePoint(map.getCenter());
   }
 
   function undoRoutePoint() {
     if (!pts.length) return;
+    clearPreviewPath();
     pts.pop();
     redrawRoute();
     notifyRoute();
   }
 
   function clearRoute() {
+    clearPreviewPath();
     pts = [];
     redrawRoute();
     notifyRoute();
@@ -239,7 +261,7 @@
     routeMarkers = [];
     if (line) { map.removeLayer(line); line = null; }
     if (pts.length) {
-      line = L.polyline(pts.map(function (p) { return [p.lat, p.lng]; }), { color: '#1565C0', weight: 5, opacity: 0.85 }).addTo(map);
+      line = L.polyline(pts.map(function (p) { return [p.lat, p.lng]; }), { color: '#2563EB', weight: 5, opacity: 0.9 }).addTo(map);
       for (var j = 0; j < pts.length; j++) {
         var last = (j === pts.length - 1 && pts.length > 1);
         var mk = L.marker([pts[j].lat, pts[j].lng], {
@@ -248,6 +270,7 @@
         });
         (function (idx) {
           mk.on('dragend', function () {
+            if (mode === 'home') clearPreviewPath();
             var ll = mk.getLatLng(); pts[idx] = { lat: ll.lat, lng: ll.lng }; redrawRoute(); notifyRoute();
           });
         })(j);
@@ -258,9 +281,31 @@
   }
 
   function notifyRoute() {
-    // 回传 [[lat,lng],[lat,lng],...]，与 MapActivity.Bridge.onRoute 的解析格式一致
+    // 回传 [[lat,lng],[lat,lng],...]（当前图层显示坐标；Java 侧 MainMapBridge.onRoute 解析）
     var arr = pts.map(function (p) { return [p.lat, normLng(p.lng)]; });
     if (window.Android && Android.onRoute) Android.onRoute(JSON.stringify(arr));
+  }
+
+  // ---------------------------------------------------------------- 主屏「模拟路线」段（1.9.20）
+  /** on=true：进入路线编辑（隐藏单点图钉）；on=false：回到定位段（清掉草稿折线与路线预览） */
+  function setHomeRoute(on) {
+    homeRoute = !!on;
+    if (homeRoute) {
+      hideMarker();
+    } else {
+      clearPreviewPath();
+      pts = [];
+      redrawRoute();
+    }
+  }
+
+  /** 把整条路线（已规划折线优先，其次草稿折线）缩放进可见区域（避开顶部三件套和底部卡片） */
+  function fitRoute() {
+    if (!map) return;
+    var target = previewLine || (pts && pts.length >= 2 ? line : null);
+    if (!target) return;
+    map.invalidateSize();
+    map.fitBounds(target.getBounds(), { paddingTopLeft: [30, 200], paddingBottomRight: [86, 390], maxZoom: 17 });
   }
 
   // ---------------------------------------------------------------- 路线预览（GCJ-02）
@@ -274,7 +319,7 @@
     previewLine = L.polyline(arr, { color: '#2563EB', weight: 5, opacity: 0.9 }).addTo(map);
     previewMarkers.push(L.marker(arr[0], { icon: L.divIcon({ className: 'num-icon', html: '<div class="num">起</div>', iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(map));
     previewMarkers.push(L.marker(arr[arr.length - 1], { icon: L.divIcon({ className: 'num-icon', html: '<div class="num end">终</div>', iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(map));
-    map.fitBounds(previewLine.getBounds(), { padding: [40, 40], maxZoom: 17 });
+    map.fitBounds(previewLine.getBounds(), { paddingTopLeft: [30, 200], paddingBottomRight: [86, 390], maxZoom: 17 });
   }
 
   /** 清除主界面上的行驶路线折线（模拟停止时调用） */
@@ -416,11 +461,11 @@
         c.lat.toFixed(6), c.lng.toFixed(6));
   }
 
-  /** Java 换算好 CRS 后整体重设途经点，arr = [[lat,lng],...] */
-  function setRoutePoints(arr) {
+  /** Java 换算好 CRS 后整体重设途经点，arr = [[lat,lng],...]；silent=true 时不回传 Java（避免自己触发自己） */
+  function setRoutePoints(arr, silent) {
     pts = (arr || []).map(function (p) { return { lat: p[0], lng: p[1] }; });
     redrawRoute();
-    notifyRoute();
+    if (!silent) notifyRoute();
   }
 
   /** Java 换算好 CRS 后移动单点图钉（会触发 onPick 回传，无害）

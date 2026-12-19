@@ -658,6 +658,25 @@
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
+                        <!-- 1.9.20：「＋ 加点」放到最前并改成主色实心按钮，一眼能看到；点它 = 把地图中心加为途经点 -->
+                        <TextView
+                            android:id="@+id/chipRouteAdd"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="8dp"
+                            android:background="@drawable/ui_bg_btn_primary"
+                            android:clickable="true"
+                            android:elevation="2dp"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
+                            android:singleLine="true"
+                            android:text="＋ 加点"
+                            android:textColor="#FFFFFF"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
                         <TextView
                             android:id="@+id/chipRouteMode"
                             android:layout_width="wrap_content"
@@ -726,54 +745,78 @@
                             android:textSize="12sp"
                             android:textStyle="bold"
                             android:visibility="gone" />
-
-                        <TextView
-                            android:id="@+id/chipRouteAdd"
-                            android:layout_width="wrap_content"
-                            android:layout_height="28dp"
-                            android:background="@drawable/ui_bg_chip_slate"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center"
-                            android:paddingStart="10dp"
-                            android:paddingEnd="10dp"
-                            android:singleLine="true"
-                            android:text="＋ 加点"
-                            android:textColor="#2563EB"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
                     </LinearLayout>
                 </HorizontalScrollView>
 
+                <!-- 1.9.20：四个等宽操作位，任何时候都在屏幕内：看全程 / 收藏路线 / 撤销 / 清空 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:gravity="center"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/btnRouteViewLink"
-                        android:layout_width="wrap_content"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_weight="1"
                         android:clickable="true"
                         android:focusable="true"
-                        android:padding="8dp"
-                        android:text="查看已规划路线 ›"
+                        android:gravity="center"
+                        android:paddingTop="8dp"
+                        android:paddingBottom="8dp"
+                        android:singleLine="true"
+                        android:text="看全程 ⤢"
                         android:textColor="#2563EB"
                         android:textSize="12.5sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/btnRouteFavLink"
-                        android:layout_width="wrap_content"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
+                        android:layout_weight="1"
                         android:clickable="true"
                         android:focusable="true"
-                        android:padding="8dp"
-                        android:text="保存为收藏路线"
+                        android:gravity="center"
+                        android:paddingTop="8dp"
+                        android:paddingBottom="8dp"
+                        android:singleLine="true"
+                        android:text="收藏路线"
                         android:textColor="#2563EB"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnRouteUndo"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingTop="8dp"
+                        android:paddingBottom="8dp"
+                        android:singleLine="true"
+                        android:text="↶ 撤销"
+                        android:textColor="#94A3B8"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnRouteClear"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingTop="8dp"
+                        android:paddingBottom="8dp"
+                        android:singleLine="true"
+                        android:text="清空"
+                        android:textColor="#94A3B8"
                         android:textSize="12.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -1337,8 +1380,8 @@
         android:id="@+id/tvToast"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="150dp"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="196dp"
         android:background="@drawable/ui_bg_toast"
         android:gravity="center"
         android:maxWidth="320dp"
