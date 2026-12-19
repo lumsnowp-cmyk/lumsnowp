@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="page_bg">#121417</color>
+    <color name="card_bg">#1E2227</color>
+    <color name="text_primary">#E8EAED</color>
+    <color name="text_secondary">#AEB4BC</color>
+    <color name="text_hint">#7C838C</color>
+    <color name="accent_blue">#82B1FF</color>
+    <color name="accent_green">#81C784</color>
+    <color name="status_bg">#243244</color>
+    <color name="divider">#2C3138</color>
+</resources>

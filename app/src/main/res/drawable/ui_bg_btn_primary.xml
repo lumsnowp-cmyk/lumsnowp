@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 1.9.19 通栏主按钮：实心蓝 16dp 圆角 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true"><shape android:shape="rectangle"><solid android:color="#1D4ED8" /><corners android:radius="16dp" /></shape></item>
+    <item android:state_enabled="false"><shape android:shape="rectangle"><solid android:color="#E2E8F0" /><corners android:radius="16dp" /></shape></item>
+    <item><shape android:shape="rectangle"><solid android:color="#2563EB" /><corners android:radius="16dp" /></shape></item>
+</selector>

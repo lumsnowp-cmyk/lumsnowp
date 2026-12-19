@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.Light.DarkActionBar">
+        <item name="android:colorPrimary">#1565C0</item>
+        <item name="android:colorPrimaryDark">#0D47A1</item>
+        <item name="android:colorAccent">#1E88E5</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="android:windowBackground">@color/page_bg</item>
+    </style>
+
+    <style name="SectionTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="ParamRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:layout_marginTop">4dp</item>
+    </style>
+
+    <style name="ParamLabel">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="ParamSpinner">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1.4</item>
+        <item name="android:layout_height">wrap_content</item>
+    </style>
+
+    <!-- 2.0 地图主屏：无标题栏（左上角有自己的悬浮标签） -->
+    <style name="MainTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#2563EB</item>
+        <item name="android:colorPrimaryDark">#EDF2FA</item>
+        <item name="android:colorAccent">#2563EB</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="android:windowBackground">#EDF2FA</item>
+        <item name="android:statusBarColor">#EDF2FA</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <!-- v1.9.0 授权首屏：无标题栏、深色渐变底 -->
+    <style name="LicenseTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/bg_license_gradient</item>
+        <item name="android:statusBarColor">#0B1230</item>
+        <item name="android:colorAccent">#7B8CFF</item>
+    </style>
+</resources>

@@ -1,1081 +1,2109 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 2.0 地图风格主界面：整屏地图底图 + 悬浮控件（左上标题 / 右侧缩放与图层 / 左下比例尺）
-     + 底部三栏（定位和模拟参数 · 模拟路线 · 收藏夹），功能面板从底部展开覆盖在地图上 -->
+<!-- 1.9.19 UI 改版：全屏地图 + 顶部三件套（搜索条 / 模式分段 / 状态胶囊）+ 右侧圆钮 + 底部选点卡 / 路线卡 + 3 tab（定位 / 实测与日志 / 设置） -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootMain"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="#EDF2FA">
 
-    <LinearLayout
+    <!-- ============ 1. 全屏地图（复用 map.html / TileCache） ============ -->
+    <WebView
+        android:id="@+id/webMainMap"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- ============ 2. 顶部三件套 ============ -->
+    <LinearLayout
+        android:id="@+id/topOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
         android:orientation="vertical">
 
-        <!-- ================= 地图区 ================= -->
-        <FrameLayout
+        <!-- 2.1 搜索条（点它 = 选点总入口；右侧 # = 粘贴坐标） -->
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1">
+            android:layout_height="44dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="12dp"
+            android:orientation="horizontal">
 
-            <WebView
-                android:id="@+id/webMainMap"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent" />
-
-            <!-- 左上角：白色悬浮标签「定位模拟器」（2.0.1 去掉内置定位圆点，定位图标独立成按钮） -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/bg_chip_white"
+            <LinearLayout
+                android:id="@+id/searchPill"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="@drawable/ui_bg_pill"
+                android:clickable="true"
+                android:elevation="3dp"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
                 android:paddingStart="12dp"
-                android:paddingTop="8dp"
+                android:paddingEnd="6dp">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:contentDescription="搜索"
+                    android:src="@drawable/ui_ic_search"
+                    android:tint="#64748B" />
+
+                <TextView
+                    android:id="@+id/tvSearchHint"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:text="搜索地点 / 输入 纬度, 经度"
+                    android:textColor="#94A3B8"
+                    android:textSize="13.5sp" />
+
+                <TextView
+                    android:id="@+id/btnPaste"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:background="@drawable/ui_bg_circle_blue"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="#"
+                    android:textColor="#2563EB"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 2.2 模式分段：定位｜模拟路线 -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/ui_bg_seg_track"
+            android:orientation="horizontal"
+            android:padding="3dp">
+
+            <TextView
+                android:id="@+id/segLocate"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:background="@drawable/ui_bg_seg_on"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingStart="14dp"
                 android:paddingEnd="14dp"
-                android:paddingBottom="8dp"
-                android:text="定位模拟器"
-                android:textColor="#1F2937"
-                android:textSize="13sp"
+                android:text="定位"
+                android:textColor="#FFFFFF"
+                android:textSize="12.5sp"
                 android:textStyle="bold" />
 
-            <!-- 运行状态条（紧贴标题下方，运行中显示注入坐标） -->
             <TextView
-                android:id="@+id/tvMapStatus"
+                android:id="@+id/segRoute"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:text="模拟路线"
+                android:textColor="#475569"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 2.3 状态胶囊（点按：就绪→搜索 / 运行中→日志页） -->
+        <LinearLayout
+            android:id="@+id/statusCapsule"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/ui_bg_capsule"
+            android:clickable="true"
+            android:elevation="3dp"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingEnd="8dp">
+
+            <View
+                android:id="@+id/viewStatusDot"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:background="@drawable/ui_bg_dot_blue" />
+
+            <TextView
+                android:id="@+id/tvCapsule"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:layout_marginTop="52dp"
-                android:background="@drawable/bg_chip_white"
+                android:layout_marginStart="6dp"
                 android:ellipsize="end"
-                android:maxWidth="300dp"
-                android:paddingStart="10dp"
-                android:paddingTop="5dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="5dp"
+                android:maxWidth="250dp"
                 android:singleLine="true"
-                android:textColor="#2F7BE8"
-                android:textSize="12sp" />
+                android:text="已选点"
+                android:textColor="#1D4ED8"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
-            <!-- 右侧控件：放大/缩小按钮组 + 图层按钮 -->
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="end|center_vertical"
-                android:layout_marginEnd="12dp"
-                android:orientation="vertical">
-
-                <LinearLayout
-                    android:layout_width="42dp"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_chip_white"
-                    android:orientation="vertical">
-
-                    <Button
-                        android:id="@+id/btnZoomIn"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:background="@null"
-                        android:minWidth="0dp"
-                        android:stateListAnimator="@null"
-                        android:text="+"
-                        android:textColor="#374151"
-                        android:textSize="20sp" />
-
-                    <View
-                        android:layout_width="match_parent"
-                        android:layout_height="0.5dp"
-                        android:background="#DADADA" />
-
-                    <Button
-                        android:id="@+id/btnZoomOut"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:background="@null"
-                        android:minWidth="0dp"
-                        android:stateListAnimator="@null"
-                        android:text="−"
-                        android:textColor="#374151"
-                        android:textSize="20sp" />
-                </LinearLayout>
-
-                <!-- 实际当前位置（1.9.7 替换原定位回中按钮） -->
-                <ImageView
-                    android:id="@+id/btnRealLoc"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
-                    android:layout_marginTop="8dp"
-                    android:background="@drawable/bg_chip_white"
-                    android:contentDescription="实际当前位置"
-                    android:padding="9dp"
-                    android:src="@drawable/ic_my_location" />
-
-                <!-- 图层切换（layers 图标） -->
-                <ImageView
-                    android:id="@+id/btnLayer"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
-                    android:layout_marginTop="8dp"
-                    android:background="@drawable/bg_chip_white"
-                    android:contentDescription="切换图层"
-                    android:padding="10dp"
-                    android:src="@drawable/ic_layers" />
-            </LinearLayout>
-
-            <!-- 左下角：比例尺 -->
             <TextView
-                android:id="@+id/tvScale"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="start|bottom"
-                android:layout_marginStart="12dp"
-                android:layout_marginBottom="12dp"
-                android:background="@drawable/bg_chip_white"
-                android:paddingStart="9dp"
-                android:paddingTop="5dp"
-                android:paddingEnd="9dp"
-                android:paddingBottom="5dp"
-                android:text="500 m"
-                android:textColor="#6B7280"
-                android:textSize="11sp" />
+                android:layout_marginStart="4dp"
+                android:text="›"
+                android:textColor="#94A3B8"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- ============ 3. 右侧竖排圆钮：收藏夹 / 图层 / 回到实际位置 ============ -->
+    <LinearLayout
+        android:id="@+id/fabCol"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="164dp"
+        android:layout_marginEnd="12dp"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginBottom="12dp">
+
+            <ImageView
+                android:id="@+id/btnFavFab"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:background="@drawable/ui_bg_fab"
+                android:clickable="true"
+                android:contentDescription="收藏夹"
+                android:elevation="4dp"
+                android:focusable="true"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ui_ic_bookmark"
+                android:tint="#1E293B" />
+
+            <TextView
+                android:id="@+id/tvFavBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="16dp"
+                android:layout_gravity="top|end"
+                android:background="@drawable/ui_bg_badge"
+                android:elevation="6dp"
+                android:gravity="center"
+                android:minWidth="16dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textColor="#FFFFFF"
+                android:textSize="9sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
         </FrameLayout>
 
-        <!-- ================= 底部展开面板（顶部带可拖动手柄：上拖变高、下拖收起） ================= -->
-        <FrameLayout
-            android:id="@+id/panelBox"
+        <ImageView
+            android:id="@+id/btnLayer"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/ui_bg_fab"
+            android:clickable="true"
+            android:contentDescription="图层"
+            android:elevation="4dp"
+            android:focusable="true"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ui_ic_layers"
+            android:tint="#1E293B" />
+
+        <ImageView
+            android:id="@+id/btnRealLoc"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:background="@drawable/ui_bg_fab"
+            android:clickable="true"
+            android:contentDescription="实际位置"
+            android:elevation="4dp"
+            android:focusable="true"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ui_ic_gps"
+            android:tint="#2563EB" />
+    </LinearLayout>
+
+    <!-- ============ 4. 底部卡片（选点卡 / 路线卡） ============ -->
+    <FrameLayout
+        android:id="@+id/cardHost"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="66dp"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp">
+
+        <!-- 4.1 定位 · 选点卡 -->
+        <LinearLayout
+            android:id="@+id/cardLocate"
             android:layout_width="match_parent"
-            android:layout_height="320dp">
+            android:layout_height="wrap_content"
+            android:background="@drawable/ui_bg_card"
+            android:elevation="10dp"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="12dp">
 
-            <!-- 面板一：定位（① 位置 + 开始/停止 + 收藏当前点） -->
-            <ScrollView
-                android:id="@+id/panelLoc"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="@color/page_bg"
-                android:scrollbars="none"
-                android:visibility="gone">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:paddingStart="12dp"
-                    android:paddingTop="10dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="12dp">
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingStart="4dp"
-                        android:paddingEnd="4dp"
-                        android:text="@string/tip"
-                        android:textColor="#6B7280"
-                        android:textSize="12sp" />
-
-                    <!-- ① 位置 -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:background="@drawable/bg_card"
-                        android:orientation="vertical"
-                        android:padding="14dp">
-
-                        <TextView
-                            style="@style/SectionTitle"
-                            android:text="① 位置（点地图或拖动蓝点即可选点）" />
-
-                        <!-- 1.9.13：给四栏坐标加常显标签（原来只有 hint，填了值就看不出来是什么） -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="纬度 Latitude"
-                                android:textColor="#9CA3AF"
-                                android:textSize="10sp" />
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="10dp"
-                                android:layout_weight="1"
-                                android:text="经度 Longitude"
-                                android:textColor="#9CA3AF"
-                                android:textSize="10sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:orientation="horizontal">
-
-                            <EditText
-                                android:id="@+id/etLat"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:hint="@string/hint_lat"
-                                android:imeOptions="actionNext"
-                                android:inputType="numberDecimal|numberSigned"
-                                android:textSize="15sp" />
-
-                            <EditText
-                                android:id="@+id/etLng"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="10dp"
-                                android:layout_weight="1"
-                                android:hint="@string/hint_lng"
-                                android:inputType="numberDecimal|numberSigned"
-                                android:textSize="15sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="海拔 米 Altitude"
-                                android:textColor="#9CA3AF"
-                                android:textSize="10sp" />
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="10dp"
-                                android:layout_weight="1"
-                                android:text="定位精度 米 Accuracy"
-                                android:textColor="#9CA3AF"
-                                android:textSize="10sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:orientation="horizontal">
-
-                            <EditText
-                                android:id="@+id/etAlt"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:hint="@string/hint_alt"
-                                android:inputType="numberDecimal"
-                                android:text="30"
-                                android:textSize="15sp" />
-
-                            <EditText
-                                android:id="@+id/etAcc"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="10dp"
-                                android:layout_weight="1"
-                                android:hint="@string/hint_acc"
-                                android:inputType="numberDecimal"
-                                android:text="1"
-                                android:textSize="15sp" />
-                        </LinearLayout>
-
-                        <!-- 开始 / 停止（1.9.7 从「模拟参数」移入） -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:orientation="horizontal">
-
-                            <Button
-                                android:id="@+id/btnStart"
-                                android:layout_width="0dp"
-                                android:layout_height="46dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_btn_primary"
-                                android:stateListAnimator="@null"
-                                android:text="@string/btn_start"
-                                android:textColor="#FFFFFF"
-                                android:textSize="15sp"
-                                android:textStyle="bold" />
-
-                            <Button
-                                android:id="@+id/btnStop"
-                                android:layout_width="0dp"
-                                android:layout_height="46dp"
-                                android:layout_marginStart="10dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_btn_secondary"
-                                android:stateListAnimator="@null"
-                                android:text="@string/btn_stop"
-                                android:textColor="#1565C0"
-                                android:textSize="15sp" />
-                        </LinearLayout>
-
-                        <!-- 粘贴坐标 / 收藏当前点（1.9.7 收藏当前点移入） -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:orientation="horizontal">
-
-                            <Button
-                                android:id="@+id/btnPaste"
-                                android:layout_width="0dp"
-                                android:layout_height="40dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_btn_secondary"
-                                android:minWidth="0dp"
-                                android:stateListAnimator="@null"
-                                android:text="@string/btn_paste"
-                                android:textColor="#1565C0"
-                                android:textSize="12sp" />
-
-                            <Button
-                                android:id="@+id/btnSave"
-                                android:layout_width="0dp"
-                                android:layout_height="40dp"
-                                android:layout_marginStart="8dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_btn_secondary"
-                                android:minWidth="0dp"
-                                android:stateListAnimator="@null"
-                                android:text="@string/btn_save"
-                                android:textColor="#1565C0"
-                                android:textSize="12sp" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/tvStatus"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:background="@drawable/bg_status"
-                            android:padding="10dp"
-                            android:text="@string/status_idle"
-                            android:textColor="@color/accent_blue"
-                            android:textSize="14sp"
-                            android:clickable="true"
-                            android:focusable="true" />
-
-                        <TextView
-                            android:id="@+id/tvStatusDetail"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp"
-                            android:visibility="gone" />
-                    </LinearLayout>
-                </LinearLayout>
-            </ScrollView>
-
-            <!-- 面板二：模拟路线 -->
-            <ScrollView
-                android:id="@+id/panelRoute"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="@color/page_bg"
-                android:scrollbars="none"
-                android:visibility="gone">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:paddingStart="12dp"
-                    android:paddingTop="10dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="12dp">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:background="@drawable/bg_card"
-                        android:orientation="vertical"
-                        android:padding="14dp">
-
-                        <TextView
-                            style="@style/SectionTitle"
-                            android:text="路线模拟"
-                            android:textColor="#2E7D32" />
-
-                        <Button
-                            android:id="@+id/btnRoutePick"
-                            android:layout_width="match_parent"
-                            android:layout_height="46dp"
-                            android:layout_marginTop="10dp"
-                            android:background="@drawable/bg_btn_green_light"
-                            android:drawableStart="@drawable/ic_route_add"
-                            android:drawablePadding="8dp"
-                            android:paddingStart="18dp"
-                            android:paddingEnd="14dp"
-                            android:stateListAnimator="@null"
-                            android:text="在地图添加起点终点途径点"
-                            android:textColor="#2E7D32"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvRouteInfo"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:text="路线：未设置"
-                            android:textColor="#6B7280"
-                            android:textSize="13sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:orientation="horizontal">
-
-                            <Spinner
-                                android:id="@+id/spRouteMode"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1" />
-
-                            <EditText
-                                android:id="@+id/etSpeed"
-                                android:layout_width="110dp"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="8dp"
-                                android:hint="速度 km/h"
-                                android:inputType="numberDecimal"
-                                android:text="40"
-                                android:textSize="15sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <Spinner
-                                android:id="@+id/spRouteLoop"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1.5" />
-
-                            <CheckBox
-                                android:id="@+id/cbSnapRoad"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="4dp"
-                                android:checked="true"
-                                android:minWidth="0dp"
-                                android:paddingStart="2dp"
-                                android:paddingEnd="2dp"
-                                android:text="沿道路"
-                                android:textColor="#374151"
-                                android:textSize="13sp" />
-                        </LinearLayout>
-
-                        <!-- 1.9.9：往返模式的折返次数步进器，仅「往返」时显示 -->
-                        <LinearLayout
-                            android:id="@+id/boxFoldCount"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:background="@drawable/bg_chip_soft"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingStart="12dp"
-                            android:paddingTop="6dp"
-                            android:paddingEnd="8dp"
-                            android:paddingBottom="6dp"
-                            android:visibility="gone">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="折返次数"
-                                android:textColor="#374151"
-                                android:textSize="13sp" />
-
-                            <Button
-                                android:id="@+id/btnFoldMinus"
-                                android:layout_width="44dp"
-                                android:layout_height="40dp"
-                                android:background="@drawable/bg_btn_secondary"
-                                android:minWidth="0dp"
-                                android:padding="0dp"
-                                android:stateListAnimator="@null"
-                                android:text="−"
-                                android:textColor="#1565C0"
-                                android:textSize="20sp"
-                                android:textStyle="bold" />
-
-                            <EditText
-                                android:id="@+id/etLoopCount"
-                                android:layout_width="58dp"
-                                android:layout_height="40dp"
-                                android:layout_marginStart="6dp"
-                                android:layout_marginEnd="6dp"
-                                android:gravity="center"
-                                android:inputType="number"
-                                android:maxLength="3"
-                                android:singleLine="true"
-                                android:text="3"
-                                android:textSize="16sp"
-                                android:textStyle="bold" />
-
-                            <Button
-                                android:id="@+id/btnFoldPlus"
-                                android:layout_width="44dp"
-                                android:layout_height="40dp"
-                                android:background="@drawable/bg_btn_secondary"
-                                android:minWidth="0dp"
-                                android:padding="0dp"
-                                android:stateListAnimator="@null"
-                                android:text="+"
-                                android:textColor="#1565C0"
-                                android:textSize="20sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="6dp"
-                                android:text="次"
-                                android:textColor="#374151"
-                                android:textSize="13sp" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/tvLoopHint"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="循环：起点 ⇄ 终点一直来回走，不停"
-                            android:textColor="#9CA3AF"
-                            android:textSize="11sp" />
-
-                        <Button
-                            android:id="@+id/btnRouteView"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="8dp"
-                            android:background="@drawable/bg_btn_green_light"
-                            android:stateListAnimator="@null"
-                            android:text="查看已规划路线 / 实时位置"
-                            android:textColor="#2E7D32"
-                            android:textSize="12sp"
-                            android:visibility="gone" />
-
-                        <Button
-                            android:id="@+id/btnRouteStart"
-                            android:layout_width="match_parent"
-                            android:layout_height="46dp"
-                            android:layout_marginTop="10dp"
-                            android:background="@drawable/bg_btn_green"
-                            android:stateListAnimator="@null"
-                            android:text="② 开始路线模拟"
-                            android:textColor="#FFFFFF"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <Button
-                            android:id="@+id/btnRouteFav"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="8dp"
-                            android:background="@drawable/bg_btn_green_light"
-                            android:stateListAnimator="@null"
-                            android:text="☆ 收藏这条路线（可改备注）"
-                            android:textColor="#2E7D32"
-                            android:textSize="12sp" />
-
-                        <!-- 1.9.10：GPX 导出/导入上移到首屏可见，不再需要滚动 -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:orientation="horizontal">
-
-                            <Button
-                                android:id="@+id/btnGpxExport"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_btn_secondary"
-                                android:stateListAnimator="@null"
-                                android:text="导出 GPX"
-                                android:textColor="@color/accent_blue"
-                                android:textSize="12sp" />
-
-                            <Button
-                                android:id="@+id/btnGpxImport"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginStart="8dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_btn_secondary"
-                                android:stateListAnimator="@null"
-                                android:text="导入 GPX/KML"
-                                android:textColor="@color/accent_blue"
-                                android:textSize="12sp" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_card"
-                        android:orientation="vertical"
-                        android:padding="14dp">
-
-                        <TextView
-                            style="@style/SectionTitle"
-                            android:text="场景模板与路由服务" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="模板"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="13sp" />
-
-                            <Spinner
-                                android:id="@+id/spScene"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:prompt="@string/prompt_scene"
-                                android:spinnerMode="dialog" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/tvSceneHint"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="标准：匀速推进，不模拟加减速"
-                            android:textColor="@color/text_hint"
-                            android:textSize="12sp" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:text="沿道路规划：优先高德（已内置 Key），失败自动改用 OSRM；下方可填自建 OSRM 地址（留空用公共 OSRM）"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:orientation="horizontal">
-
-                            <EditText
-                                android:id="@+id/etRouteServer"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:hint="https://router.project-osrm.org/route/v1/"
-                                android:inputType="textUri"
-                                android:singleLine="true"
-                                android:textSize="12sp" />
-
-                            <Button
-                                android:id="@+id/btnRouteServerApply"
-                                android:layout_width="wrap_content"
-                                android:layout_height="40dp"
-                                android:layout_marginStart="6dp"
-                                android:background="@drawable/bg_btn_secondary"
-                                android:minWidth="0dp"
-                                android:paddingStart="10dp"
-                                android:paddingEnd="10dp"
-                                android:stateListAnimator="@null"
-                                android:text="应用"
-                                android:textColor="@color/accent_blue"
-                                android:textSize="12sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/tvRouteCache"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="路线缓存：0 条"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="12sp" />
-
-                            <Button
-                                android:id="@+id/btnClearRouteCache"
-                                android:layout_width="wrap_content"
-                                android:layout_height="34dp"
-                                android:background="@drawable/bg_btn_secondary"
-                                android:minWidth="0dp"
-                                android:paddingStart="10dp"
-                                android:paddingEnd="10dp"
-                                android:stateListAnimator="@null"
-                                android:text="清空缓存"
-                                android:textColor="@color/accent_blue"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-                    </LinearLayout>
-                </LinearLayout>
-            </ScrollView>
-
-            <!-- 面板三：收藏夹（复用收藏中心布局） -->
-            <LinearLayout
-                android:id="@+id/panelFav"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="@color/page_bg"
-                android:orientation="vertical"
-                android:visibility="gone">
-
-                <include
-                    android:id="@+id/favPanel"
-                    layout="@layout/dialog_favorites" />
-            </LinearLayout>
-
-            <!-- 面板四：模拟参数（底部最后一位；离线地图包也在这里） -->
-            <ScrollView
-                android:id="@+id/panelParams"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="@color/page_bg"
-                android:scrollbars="none"
-                android:visibility="gone">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:paddingStart="12dp"
-                    android:paddingTop="10dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="12dp">
-
-                    <!-- 离线地图包（一键下载当前视野，只下缺失瓦片） -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:background="@drawable/bg_card"
-                        android:orientation="vertical"
-                        android:padding="14dp">
-
-                        <TextView
-                            style="@style/SectionTitle"
-                            android:text="离线地图包" />
-
-                        <TextView
-                            android:id="@+id/tvOfflineInfo"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="内置荆州区域离线包；其他区域联网加载"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp" />
-
-                        <Button
-                            android:id="@+id/btnOfflinePack"
-                            android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:layout_marginTop="8dp"
-                            android:background="@drawable/bg_btn_secondary"
-                            android:stateListAnimator="@null"
-                            android:text="一键下载当前视野离线包（10–15 级）"
-                            android:textColor="#1565C0"
-                            android:textSize="13sp" />
-                    </LinearLayout>
-
-                    <!-- ② 模拟参数 -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_card"
-                        android:orientation="vertical"
-                        android:padding="14dp">
-
-                        <TextView
-                            style="@style/SectionTitle"
-                            android:text="② 模拟参数" />
-
-                        <TextView
-                            android:id="@+id/tvCoordHint"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="当前注入：GCJ-02（高德）→ WGS84"
-                            android:textColor="@color/accent_blue"
-                            android:textSize="12sp" />
-
-                        <LinearLayout style="@style/ParamRow">
-
-                            <TextView
-                                style="@style/ParamLabel"
-                                android:text="@string/label_coord" />
-
-                            <Spinner
-                                android:id="@+id/spCoord"
-                                style="@style/ParamSpinner" />
-                        </LinearLayout>
-
-                        <LinearLayout style="@style/ParamRow">
-
-                            <TextView
-                                style="@style/ParamLabel"
-                                android:text="@string/label_decimals" />
-
-                            <Spinner
-                                android:id="@+id/spDecimals"
-                                style="@style/ParamSpinner" />
-                        </LinearLayout>
-
-                        <LinearLayout style="@style/ParamRow">
-
-                            <TextView
-                                style="@style/ParamLabel"
-                                android:text="@string/label_radius" />
-
-                            <Spinner
-                                android:id="@+id/spRadius"
-                                style="@style/ParamSpinner" />
-                        </LinearLayout>
-
-                        <LinearLayout style="@style/ParamRow">
-
-                            <TextView
-                                style="@style/ParamLabel"
-                                android:text="@string/label_interval" />
-
-                            <Spinner
-                                android:id="@+id/spInterval"
-                                style="@style/ParamSpinner" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <!-- 工具 -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_card"
-                        android:orientation="horizontal"
-                        android:padding="14dp">
-
-                        <Button
-                            android:id="@+id/btnOverlay"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_btn_secondary"
-                            android:minWidth="0dp"
-                            android:paddingStart="4dp"
-                            android:paddingEnd="4dp"
-                            android:stateListAnimator="@null"
-                            android:text="@string/btn_overlay"
-                            android:textColor="#1565C0"
-                            android:textSize="11sp" />
-
-                        <Button
-                            android:id="@+id/btnMap"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_marginStart="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_btn_secondary"
-                            android:minWidth="0dp"
-                            android:paddingStart="4dp"
-                            android:paddingEnd="4dp"
-                            android:stateListAnimator="@null"
-                            android:text="地图页"
-                            android:textColor="#1565C0"
-                            android:textSize="11sp" />
-                    </LinearLayout>
-
-                    <Button
-                        android:id="@+id/btnDev"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_card"
-                        android:stateListAnimator="@null"
-                        android:text="@string/btn_dev"
-                        android:textColor="@color/accent_blue"
-                        android:textSize="12sp" />
-
-                    <!-- 1.9.3：在线更新入口（点一下检查，长按设置更新源） -->
-                    <TextView
-                        android:id="@+id/tvUpdate"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_card"
-                        android:gravity="center"
-                        android:paddingTop="9dp"
-                        android:paddingBottom="9dp"
-                        android:text="检查更新"
-                        android:textColor="@color/accent_blue"
-                        android:textSize="12sp" />
-                </LinearLayout>
-            </ScrollView>
-
-            <!-- 可拖动手柄："——"（1.9.7 加粗加宽更好触碰），上拖面板变高，下拖收起 -->
             <FrameLayout
-                android:id="@+id/dragHandle"
-                android:layout_width="match_parent"
-                android:layout_height="36dp"
+                android:id="@+id/handleLocate"
+                android:layout_width="88dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center_horizontal"
                 android:clickable="true"
                 android:focusable="true">
 
                 <View
-                    android:layout_width="56dp"
-                    android:layout_height="8dp"
+                    android:layout_width="36dp"
+                    android:layout_height="4dp"
                     android:layout_gravity="center"
-                    android:background="@drawable/bg_drag_bar" />
+                    android:background="@drawable/ui_bg_handle" />
             </FrameLayout>
-        </FrameLayout>
 
-        <!-- ================= 底部栏目（三项） ================= -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <FrameLayout
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="@drawable/ui_bg_icon_box">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="位置"
+                        android:src="@drawable/ui_ic_pin"
+                        android:tint="#2563EB" />
+                </FrameLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvLocTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:singleLine="true"
+                        android:text="选择位置"
+                        android:textColor="#0F172A"
+                        android:textSize="17sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvLocSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="1dp"
+                        android:ellipsize="end"
+                        android:singleLine="true"
+                        android:text="点地图、搜索或粘贴坐标"
+                        android:textColor="#64748B"
+                        android:textSize="12.5sp" />
+                </LinearLayout>
+
+                <FrameLayout
+                    android:id="@+id/btnFav"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/ui_bg_circle_soft"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        android:id="@+id/ivFav"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="收藏"
+                        android:src="@drawable/ui_ic_heart"
+                        android:tint="#64748B" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <!-- 可折叠区（收起后只留：地名 + 主按钮） -->
+            <LinearLayout
+                android:id="@+id/locateDetails"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/chipCoord"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/ui_bg_chip_blue"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:singleLine="true"
+                            android:text="22.325231, 114.163206"
+                            android:textColor="#1D4ED8"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/chipAlt"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/ui_bg_chip_blue"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:singleLine="true"
+                            android:text="海拔 30 m"
+                            android:textColor="#1D4ED8"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/chipAcc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/ui_bg_chip_slate"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:singleLine="true"
+                            android:text="精度 1 m"
+                            android:textColor="#475569"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/chipFav"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:background="@drawable/ui_bg_chip_green"
+                            android:gravity="center"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:singleLine="true"
+                            android:text="已收藏"
+                            android:textColor="#059669"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </LinearLayout>
+                </HorizontalScrollView>
+
+                <!-- 行内警告条 -->
+                <LinearLayout
+                    android:id="@+id/warnStrip"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/ui_bg_warn"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="10dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="8dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvWarn"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="未选中本应用为「模拟位置信息应用」，模拟不会生效"
+                        android:textColor="#92400E"
+                        android:textSize="11.5sp" />
+
+                    <TextView
+                        android:id="@+id/btnWarnAction"
+                        android:layout_width="wrap_content"
+                        android:layout_height="26dp"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/ui_bg_warn_btn"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="去开启"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btnManual"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:padding="8dp"
+                        android:text="手动输入坐标 ›"
+                        android:textColor="#2563EB"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnPaste2"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:padding="8dp"
+                        android:text="粘贴坐标"
+                        android:textColor="#2563EB"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 通栏主按钮（状态机：开始定位 / 停止并恢复真实定位） -->
+            <TextView
+                android:id="@+id/btnPrimary"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/ui_bg_btn_primary"
+                android:clickable="true"
+                android:elevation="2dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="▶ 开始定位"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 4.2 路线 · 路线卡 -->
         <LinearLayout
+            android:id="@+id/cardRoute"
             android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:background="@color/page_bg"
-            android:orientation="horizontal">
+            android:layout_height="wrap_content"
+            android:background="@drawable/ui_bg_card"
+            android:elevation="10dp"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="12dp"
+            android:visibility="gone">
+
+            <FrameLayout
+                android:id="@+id/handleRoute"
+                android:layout_width="88dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center_horizontal"
+                android:clickable="true"
+                android:focusable="true">
+
+                <View
+                    android:layout_width="36dp"
+                    android:layout_height="4dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/ui_bg_handle" />
+            </FrameLayout>
 
             <LinearLayout
-                android:id="@+id/tabParams"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:orientation="vertical">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="◉"
-                    android:textColor="@color/accent_blue"
-                    android:textSize="15sp" />
+                <FrameLayout
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="@drawable/ui_bg_icon_warm">
 
-                <TextView
-                    android:id="@+id/tvTabParams"
-                    android:layout_width="wrap_content"
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="路线"
+                        android:src="@drawable/ui_ic_route"
+                        android:tint="#F59E0B" />
+                </FrameLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="定位"
-                    android:textColor="@color/accent_blue"
-                    android:textSize="10sp" />
+                    android:layout_marginStart="10dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvRouteTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:singleLine="true"
+                        android:text="路线模拟"
+                        android:textColor="#0F172A"
+                        android:textSize="17sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvRouteSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="1dp"
+                        android:ellipsize="end"
+                        android:singleLine="true"
+                        android:text="去程/回程分别沿道路规划 · 不逆行"
+                        android:textColor="#64748B"
+                        android:textSize="12.5sp" />
+                </LinearLayout>
+
+                <FrameLayout
+                    android:id="@+id/btnRouteMore"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/ui_bg_circle_soft"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="更多路线设置"
+                        android:src="@drawable/ui_ic_more"
+                        android:tint="#64748B" />
+                </FrameLayout>
             </LinearLayout>
 
             <LinearLayout
-                android:id="@+id/tabRoute"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
+                android:id="@+id/routeDetails"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:orientation="vertical">
 
-                <TextView
-                    android:layout_width="wrap_content"
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="➤"
-                    android:textColor="#9CA3AF"
-                    android:textSize="15sp" />
+                    android:layout_marginTop="10dp"
+                    android:scrollbars="none">
 
-                <TextView
-                    android:id="@+id/tvTabRoute"
-                    android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:id="@+id/routeNodesBox"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal" />
+                </HorizontalScrollView>
+
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="模拟路线"
-                    android:textColor="#9CA3AF"
-                    android:textSize="10sp" />
+                    android:layout_marginTop="6dp"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/routeParamsBox"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/chipRouteMode"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/ui_bg_chip_blue"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:singleLine="true"
+                            android:text="汽车 · 40 km/h"
+                            android:textColor="#1D4ED8"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/chipRouteSnap"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/ui_bg_chip_blue"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:singleLine="true"
+                            android:text="✓ 沿道路"
+                            android:textColor="#1D4ED8"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/chipRouteLoop"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/ui_bg_chip_slate"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:singleLine="true"
+                            android:text="循环 ⇄"
+                            android:textColor="#475569"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/chipRouteFolds"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/ui_bg_chip_blue"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:singleLine="true"
+                            android:text="往返 3 趟"
+                            android:textColor="#1D4ED8"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/chipRouteAdd"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:background="@drawable/ui_bg_chip_slate"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:singleLine="true"
+                            android:text="＋ 加点"
+                            android:textColor="#2563EB"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </HorizontalScrollView>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btnRouteViewLink"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:padding="8dp"
+                        android:text="查看已规划路线 ›"
+                        android:textColor="#2563EB"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnRouteFavLink"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:padding="8dp"
+                        android:text="保存为收藏路线"
+                        android:textColor="#2563EB"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
 
-            <LinearLayout
-                android:id="@+id/tabFav"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
+            <TextView
+                android:id="@+id/btnPrimaryRoute"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/ui_bg_btn_primary"
                 android:clickable="true"
+                android:elevation="2dp"
                 android:focusable="true"
                 android:gravity="center"
-                android:orientation="vertical">
+                android:text="▶ 开始路线模拟"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="☆"
-                    android:textColor="#9CA3AF"
-                    android:textSize="15sp" />
+    <!-- ============ 5. 底部 3 tab ============ -->
+    <LinearLayout
+        android:id="@+id/tabBar"
+        android:layout_width="match_parent"
+        android:layout_height="62dp"
+        android:layout_gravity="bottom"
+        android:background="@drawable/ui_bg_tab_bar"
+        android:elevation="12dp"
+        android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/tvTabFav"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="收藏夹"
-                    android:textColor="#9CA3AF"
-                    android:textSize="10sp" />
-            </LinearLayout>
+        <LinearLayout
+            android:id="@+id/tabLocate"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
 
-            <!-- 第四栏：模拟参数（1.9.7 从「定位和模拟参数」拆出，放最后一位） -->
-            <LinearLayout
-                android:id="@+id/tabSim"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:orientation="vertical">
+            <ImageView
+                android:id="@+id/ivTabLocate"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="定位"
+                android:src="@drawable/ui_ic_pin"
+                android:tint="#2563EB" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="⚙"
-                    android:textColor="#9CA3AF"
-                    android:textSize="15sp" />
+            <TextView
+                android:id="@+id/tvTabLocate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="定位"
+                android:textColor="#2563EB"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
-                <TextView
-                    android:id="@+id/tvTabSim"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="模拟参数"
-                    android:textColor="#9CA3AF"
-                    android:textSize="10sp" />
-            </LinearLayout>
+        <LinearLayout
+            android:id="@+id/tabLog"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/ivTabLog"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="实测与日志"
+                android:src="@drawable/ui_ic_tab_log"
+                android:tint="#94A3B8" />
+
+            <TextView
+                android:id="@+id/tvTabLog"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="实测与日志"
+                android:textColor="#94A3B8"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tabSettings"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/ivTabSettings"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="设置"
+                android:src="@drawable/ui_ic_tab_settings"
+                android:tint="#94A3B8" />
+
+            <TextView
+                android:id="@+id/tvTabSettings"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="设置"
+                android:textColor="#94A3B8"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
+
+    <!-- ============ 6. 实测与日志页 ============ -->
+    <LinearLayout
+        android:id="@+id/pageLog"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginBottom="62dp"
+        android:background="#EDF2FA"
+        android:clickable="true"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="16dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="16dp"
+            android:text="实测与日志"
+            android:textColor="#0F172A"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="14dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="24dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/ui_bg_card"
+                    android:elevation="2dp"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:id="@+id/tvLogState"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="当前状态：未运行"
+                        android:textColor="#0F172A"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvLogMode"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="模式：—"
+                        android:textColor="#64748B"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/tvLogCoord"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="注入坐标（WGS84）：—"
+                        android:textColor="#64748B"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/tvLogDetail"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="进度 / 剩余 / 速度：—"
+                        android:textColor="#64748B"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/btnLogStop"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/ui_bg_btn_danger"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:text="■ 停止并恢复真实定位"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/ui_bg_card"
+                    android:elevation="2dp"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="最近注入记录（最多 50 条）"
+                            android:textColor="#0F172A"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnClearLog"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:padding="6dp"
+                            android:text="清空"
+                            android:textColor="#2563EB"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvLogEmpty"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="运行模拟后，这里会记录每次注入的坐标与模式。"
+                        android:textColor="#94A3B8"
+                        android:textSize="12.5sp" />
+
+                    <LinearLayout
+                        android:id="@+id/lvLogBox"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                </LinearLayout>
+            </LinearLayout>
+        </ScrollView>
+    </LinearLayout>
+
+    <!-- ============ 7. 设置页 ============ -->
+    <ScrollView
+        android:id="@+id/pageSettings"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginBottom="62dp"
+        android:background="#EDF2FA"
+        android:clickable="true"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="24dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="2dp"
+                android:paddingTop="14dp"
+                android:paddingBottom="8dp"
+                android:text="设置"
+                android:textColor="#0F172A"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <!-- 模拟参数 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/ui_bg_card"
+                android:elevation="2dp"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="模拟参数"
+                    android:textColor="#0F172A"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/label_coord"
+                        android:textColor="#64748B"
+                        android:textSize="14sp" />
+
+                    <Spinner
+                        android:id="@+id/spCoord"
+                        android:layout_width="190dp"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/label_decimals"
+                        android:textColor="#64748B"
+                        android:textSize="14sp" />
+
+                    <Spinner
+                        android:id="@+id/spDecimals"
+                        android:layout_width="190dp"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/label_radius"
+                        android:textColor="#64748B"
+                        android:textSize="14sp" />
+
+                    <Spinner
+                        android:id="@+id/spRadius"
+                        android:layout_width="190dp"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/label_interval"
+                        android:textColor="#64748B"
+                        android:textSize="14sp" />
+
+                    <Spinner
+                        android:id="@+id/spInterval"
+                        android:layout_width="190dp"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvCoordHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="当前注入：GCJ-02（高德）→ WGS84"
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <!-- 悬浮窗与系统 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/ui_bg_card"
+                android:elevation="2dp"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="悬浮窗与系统"
+                    android:textColor="#0F172A"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnOverlay"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/ui_bg_chip_blue"
+                    android:stateListAnimator="@null"
+                    android:text="@string/btn_overlay"
+                    android:textColor="#1D4ED8"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnMap"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/ui_bg_chip_slate"
+                        android:stateListAnimator="@null"
+                        android:text="地图页"
+                        android:textColor="#334155"
+                        android:textSize="13sp" />
+
+                    <Button
+                        android:id="@+id/btnDev"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/ui_bg_chip_slate"
+                        android:stateListAnimator="@null"
+                        android:text="@string/btn_dev"
+                        android:textColor="#334155"
+                        android:textSize="13sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 离线地图包 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/ui_bg_card"
+                android:elevation="2dp"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="离线地图包"
+                    android:textColor="#0F172A"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvOfflineInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:lineSpacingExtra="2dp"
+                    android:text="内置荆州区域离线包；其他区域联网加载"
+                    android:textColor="#64748B"
+                    android:textSize="12.5sp" />
+
+                <Button
+                    android:id="@+id/btnOfflinePack"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/ui_bg_chip_blue"
+                    android:stateListAnimator="@null"
+                    android:text="一键下载当前视野离线包（10–15 级）"
+                    android:textColor="#1D4ED8"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <!-- 关于与更新 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/ui_bg_card"
+                android:elevation="2dp"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="关于与更新"
+                    android:textColor="#0F172A"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvUpdate"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp"
+                    android:text="检查更新"
+                    android:textColor="#2563EB"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvAbout"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="定位模拟器 · REA 自研版"
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- ============ 8. 轻提示（替代旧底部状态条） ============ -->
+    <TextView
+        android:id="@+id/tvToast"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="150dp"
+        android:background="@drawable/ui_bg_toast"
+        android:gravity="center"
+        android:maxWidth="320dp"
+        android:paddingStart="16dp"
+        android:paddingTop="9dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="9dp"
+        android:textColor="#FFFFFF"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <!-- ============ 9. 底部弹层宿主：手动输入 / 搜索 / 路线设置 / 收藏夹 ============ -->
+    <FrameLayout
+        android:id="@+id/sheetHost"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:elevation="30dp"
+        android:visibility="gone">
+
+        <View
+            android:id="@+id/scrim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#660F172A"
+            android:clickable="true" />
+
+        <!-- 9.1 手动输入坐标 -->
+        <LinearLayout
+            android:id="@+id/sheetManual"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="@drawable/ui_bg_sheet_top"
+            android:clickable="true"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="18dp"
+            android:visibility="gone">
+
+            <View
+                android:layout_width="36dp"
+                android:layout_height="4dp"
+                android:layout_gravity="center_horizontal"
+                android:background="@drawable/ui_bg_handle" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="手动输入坐标"
+                    android:textColor="#0F172A"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/btnManualClose"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:clickable="true"
+                    android:contentDescription="关闭"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:src="@drawable/ui_ic_close"
+                    android:tint="#64748B" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="纬度 Latitude"
+                    android:textColor="#64748B"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="经度 Longitude"
+                    android:textColor="#64748B"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/etLat"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/ui_bg_input"
+                    android:hint="@string/hint_lat"
+                    android:inputType="numberDecimal|numberSigned"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:singleLine="true"
+                    android:textColor="#0F172A"
+                    android:textColorHint="#94A3B8"
+                    android:textSize="14sp" />
+
+                <EditText
+                    android:id="@+id/etLng"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/ui_bg_input"
+                    android:hint="@string/hint_lng"
+                    android:inputType="numberDecimal|numberSigned"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:singleLine="true"
+                    android:textColor="#0F172A"
+                    android:textColorHint="#94A3B8"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="海拔（米）Altitude"
+                    android:textColor="#64748B"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="定位精度（米）Accuracy"
+                    android:textColor="#64748B"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/etAlt"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/ui_bg_input"
+                    android:hint="@string/hint_alt"
+                    android:inputType="numberDecimal|numberSigned"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:singleLine="true"
+                    android:textColor="#0F172A"
+                    android:textColorHint="#94A3B8"
+                    android:textSize="14sp" />
+
+                <EditText
+                    android:id="@+id/etAcc"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/ui_bg_input"
+                    android:hint="@string/hint_acc"
+                    android:inputType="numberDecimal|numberSigned"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:singleLine="true"
+                    android:textColor="#0F172A"
+                    android:textColorHint="#94A3B8"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvManualCrs"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="当前注入：GCJ-02（高德）→ WGS84 · 坐标系可在「设置」切换"
+                android:textColor="#94A3B8"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnManualPaste"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/ui_bg_chip_blue"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="粘贴坐标"
+                    android:textColor="#1D4ED8"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnManualOk"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="2"
+                    android:background="@drawable/ui_bg_btn_primary"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="确定并定位"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 9.2 搜索地点 / 输入 纬度, 经度 -->
+        <LinearLayout
+            android:id="@+id/sheetSearch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="@drawable/ui_bg_sheet_top"
+            android:clickable="true"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="14dp"
+            android:visibility="gone">
+
+            <View
+                android:layout_width="36dp"
+                android:layout_height="4dp"
+                android:layout_gravity="center_horizontal"
+                android:background="@drawable/ui_bg_handle" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/etSearch"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/ui_bg_pill"
+                    android:hint="搜索地点 / 输入 纬度, 经度"
+                    android:imeOptions="actionSearch"
+                    android:inputType="text"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:singleLine="true"
+                    android:textColor="#0F172A"
+                    android:textColorHint="#94A3B8"
+                    android:textSize="13.5sp" />
+
+                <TextView
+                    android:id="@+id/btnSearchCancel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:text="取消"
+                    android:textColor="#64748B"
+                    android:textSize="13.5sp" />
+            </LinearLayout>
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/chipClipboard"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:background="@drawable/ui_bg_chip_blue"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:singleLine="true"
+                        android:text="剪贴板：无坐标"
+                        android:textColor="#1D4ED8"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <TextView
+                android:id="@+id/tvSearchStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="输入地名搜索，或贴入「纬度, 经度」直接选点"
+                android:textColor="#94A3B8"
+                android:textSize="12sp" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="300dp"
+                android:layout_marginTop="6dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:id="@+id/searchRecentBox"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <LinearLayout
+                        android:id="@+id/searchResultsBox"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                </LinearLayout>
+            </ScrollView>
+        </LinearLayout>
+
+        <!-- 9.3 路线高级设置（场景模板 / 速度 / 循环 / 往返次数 / GPX / 路由服务） -->
+        <LinearLayout
+            android:id="@+id/sheetRouteMore"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="@drawable/ui_bg_sheet_top"
+            android:clickable="true"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="10dp"
+            android:visibility="gone">
+
+            <View
+                android:layout_width="36dp"
+                android:layout_height="4dp"
+                android:layout_gravity="center_horizontal"
+                android:background="@drawable/ui_bg_handle" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="路线高级设置"
+                    android:textColor="#0F172A"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/btnRouteMoreClose"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:clickable="true"
+                    android:contentDescription="关闭"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:src="@drawable/ui_ic_close"
+                    android:tint="#64748B" />
+            </LinearLayout>
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="430dp"
+                android:layout_marginTop="4dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingBottom="10dp">
+
+                    <TextView
+                        android:id="@+id/tvRouteInfo"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="路线：未设置"
+                        android:textColor="#64748B"
+                        android:textSize="13sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="出行方式"
+                            android:textColor="#64748B"
+                            android:textSize="14sp" />
+
+                        <Spinner
+                            android:id="@+id/spRouteMode"
+                            android:layout_width="190dp"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="速度（km/h）"
+                            android:textColor="#64748B"
+                            android:textSize="14sp" />
+
+                        <EditText
+                            android:id="@+id/etSpeed"
+                            android:layout_width="110dp"
+                            android:layout_height="42dp"
+                            android:background="@drawable/ui_bg_input"
+                            android:gravity="center"
+                            android:inputType="numberDecimal"
+                            android:singleLine="true"
+                            android:text="40"
+                            android:textColor="#0F172A"
+                            android:textSize="14sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="循环方式"
+                            android:textColor="#64748B"
+                            android:textSize="14sp" />
+
+                        <Spinner
+                            android:id="@+id/spRouteLoop"
+                            android:layout_width="190dp"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <CheckBox
+                        android:id="@+id/cbSnapRoad"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="沿道路规划（去回程分别规划，不逆行）"
+                        android:textColor="#334155"
+                        android:textSize="13.5sp" />
+
+                    <LinearLayout
+                        android:id="@+id/boxFoldCount"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="折返次数"
+                            android:textColor="#64748B"
+                            android:textSize="14sp" />
+
+                        <Button
+                            android:id="@+id/btnFoldMinus"
+                            android:layout_width="44dp"
+                            android:layout_height="40dp"
+                            android:background="@drawable/ui_bg_chip_slate"
+                            android:stateListAnimator="@null"
+                            android:text="−"
+                            android:textColor="#334155"
+                            android:textSize="16sp" />
+
+                        <EditText
+                            android:id="@+id/etLoopCount"
+                            android:layout_width="58dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/ui_bg_input"
+                            android:gravity="center"
+                            android:inputType="number"
+                            android:singleLine="true"
+                            android:text="3"
+                            android:textColor="#0F172A"
+                            android:textSize="14sp" />
+
+                        <Button
+                            android:id="@+id/btnFoldPlus"
+                            android:layout_width="44dp"
+                            android:layout_height="40dp"
+                            android:background="@drawable/ui_bg_chip_slate"
+                            android:stateListAnimator="@null"
+                            android:text="+"
+                            android:textColor="#334155"
+                            android:textSize="16sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvLoopHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="循环：起点 ⇄ 终点一直来回走，不停"
+                        android:textColor="#94A3B8"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="场景模板"
+                            android:textColor="#64748B"
+                            android:textSize="14sp" />
+
+                        <Spinner
+                            android:id="@+id/spScene"
+                            android:layout_width="190dp"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvSceneHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="标准：匀速推进，不模拟加减速"
+                        android:textColor="#94A3B8"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnGpxExport"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/ui_bg_chip_blue"
+                            android:stateListAnimator="@null"
+                            android:text="导出 GPX"
+                            android:textColor="#1D4ED8"
+                            android:textSize="13sp" />
+
+                        <Button
+                            android:id="@+id/btnGpxImport"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_marginStart="8dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/ui_bg_chip_blue"
+                            android:stateListAnimator="@null"
+                            android:text="导入 GPX/KML"
+                            android:textColor="#1D4ED8"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="自定义路由服务（OSRM，留空用默认公共服务）"
+                        android:textColor="#64748B"
+                        android:textSize="12.5sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <EditText
+                            android:id="@+id/etRouteServer"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/ui_bg_input"
+                            android:hint="https://router.project-osrm.org"
+                            android:inputType="textUri"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:singleLine="true"
+                            android:textColor="#0F172A"
+                            android:textColorHint="#94A3B8"
+                            android:textSize="13sp" />
+
+                        <Button
+                            android:id="@+id/btnRouteServerApply"
+                            android:layout_width="wrap_content"
+                            android:layout_height="42dp"
+                            android:layout_marginStart="6dp"
+                            android:background="@drawable/ui_bg_chip_blue"
+                            android:stateListAnimator="@null"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
+                            android:text="应用"
+                            android:textColor="#1D4ED8"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/tvRouteCache"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="路线缓存：0 条"
+                            android:textColor="#64748B"
+                            android:textSize="12.5sp" />
+
+                        <Button
+                            android:id="@+id/btnClearRouteCache"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:background="@drawable/ui_bg_chip_slate"
+                            android:stateListAnimator="@null"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:text="清空缓存"
+                            android:textColor="#334155"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
+        </LinearLayout>
+
+        <!-- 9.4 收藏夹 -->
+        <LinearLayout
+            android:id="@+id/sheetFav"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="@drawable/ui_bg_sheet_top"
+            android:clickable="true"
+            android:orientation="vertical"
+            android:paddingTop="8dp"
+            android:visibility="gone">
+
+            <View
+                android:layout_width="36dp"
+                android:layout_height="4dp"
+                android:layout_gravity="center_horizontal"
+                android:background="@drawable/ui_bg_handle" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="16dp"
+                android:paddingEnd="10dp">
+
+                <TextView
+                    android:id="@+id/tvFavTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="收藏夹"
+                    android:textColor="#0F172A"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/btnFavClose"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:clickable="true"
+                    android:contentDescription="关闭"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:src="@drawable/ui_ic_close"
+                    android:tint="#64748B" />
+            </LinearLayout>
+
+            <include
+                android:id="@+id/panelFav"
+                layout="@layout/dialog_favorites"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+    </FrameLayout>
 </FrameLayout>

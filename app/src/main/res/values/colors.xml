@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="page_bg">#F3F5F8</color>
+    <color name="card_bg">#FFFFFF</color>
+    <color name="text_primary">#1F2937</color>
+    <color name="text_secondary">#6B7280</color>
+    <color name="text_hint">#9CA3AF</color>
+    <color name="accent_blue">#1565C0</color>
+    <color name="accent_green">#2E7D32</color>
+    <color name="status_bg">#E8F1FB</color>
+    <color name="divider">#EEF1F5</color>
+    <!-- v1.9.0 授权首屏 -->
+    <color name="lic_error">#FF9AAB</color>
+    <color name="lic_hint">#A9B8E8</color>
+</resources>

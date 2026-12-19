@@ -1,28 +1,39 @@
-定位模拟器 v1.9.18 验证记录
-APK：dist\定位模拟器-1.9.18.apk（6,326,567 字节，SHA-256 DFC21DC97688D0C57CA15CC9850257752AB0CEE5B217E9125C669E1E29E8E8AE）
-versionCode 35 / versionName 1.9.18；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与历史一致）
+定位模拟器 v1.9.19 验证记录
+APK：dist\定位模拟器-1.9.19.apk（6,379,137 字节，SHA-256 DE4B579F7DB998DC2BCEDCA5EE30B52885CF856ADC5C9E7FFCAFCB44FCF1C37A）
+versionCode 36 / versionName 1.9.19；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与历史一致）
 设备：OPPO PHM110（Android 15 / SDK 35，1080x2412），adb serial 995a270f
-日期：2026-12-18
+日期：2026-12-19
 
-问题（1.9.17 用户反馈：在香港选点后点「开始模拟」一直不动）
-- 现场 UI dump：etLat=22.325231（正确），etLng=-245.836794（越界负值 = 114.163206 − 360），状态「纬度需在 -90~90，经度需在 -180~180」。
-- 原因：Leaflet 地图被拖到「世界副本」（跨过 180° 经线）后，onPick 回传的 lng 是 真实经度−360 的越界值；readInputs 校验 Math.abs(lng) > 180 直接 return false，不启动 MockService。
-- 同源影响：applyRegion/subFor/regionOf 用 map.getCenter() 的越界 lng 做 inPolys 判定，香港被误判为 abroad（显示 OSM 底图而非高德底图）。
+本次内容（1.9.19 改版草案第一批落地）
+- 资源：新增约 45 个 ui_* drawable；重写 activity_main.xml（全屏地图 + 顶部三件套 + 右侧圆钮 + 底部定位卡/路线卡 + 底部三栏 + 底部弹层宿主 sheetHost 含 scrim）；styles.xml 浅色状态栏；dialog_favorites.xml；新增 GeoSearch.java（高德 inputtips + 逆地理编码）、Prefs.java 增加最近搜索存取；MainActivity 增加「设置」的 windowSoftInputMode=adjustResize。
+- MainActivity.java：新增 bindViews / setupNewUi / setupCardHandle / setSegment / switchTab / refreshTabBar / onCapsuleClick / openSheet / closeSheet / hideKeyboard / flashStatus / showHint / refreshCapsule / refreshLocCard / refreshPrimary / refreshRouteChips / pickRouteMode / pickRouteLoop / editFoldCount / openManualSheet / pasteToManualSheet / commitManualInputs / copyCoord / isMockAppSelected / refreshWarn / addInjectLog / refreshLogPage / resetGeoState / reverseGeocode / openSearchSheet / updateClipboardChip / doSearch / showRecentSearches / applyGcjPoint / applySearchCoord 等；移除旧的 setStatus 面板逻辑与 setupTabs/togglePanel（「底部三栏」到「主屏实际当前位置」之间整块替换）；lambda 全部改为匿名内部类（javac -bootclasspath android.jar 编译）。
+- map.html：pin 与 previewLine 改 #2563EB，legend 恒隐藏。
+- AndroidManifest.xml：versionCode 36 / versionName 1.9.19；MainActivity windowSoftInputMode=adjustResize。
+- 首轮真机测试后修的小问题：
+  1) sheetHost 加 elevation=30dp（原先被 tabBar elevation=12dp 盖住底部按钮，手动输入弹层的「粘贴坐标/确定并定位」不可见）；
+  2) MainActivity 设 adjustResize，键盘弹出时弹层整体上移，按钮不被遮挡；
+  3) hideKeyboard 同时用 etSearch token 隐藏并 clearFocus；
+  4) applyGcjPoint / applySearchCoord / onPick / pasteCoordinate / commitManualInputs 结束后若不在「定位」段自动切回；
+  5) tvFavBadge 加 elevation=6dp（角标被圆钮盖住只露一半）；
+  6) 设置页 4 个 Spinner 宽度 170dp→190dp（「GCJ-02（高德）」不再截断为「GCJ-02（高..」）；
+  7) handleLocate / handleRoute 由 36×4dp 的 View 改为 88×22dp 的 FrameLayout 触控盒（内含 36×4dp 药丸），一点即折叠。
+- build-apk.ps1 构建成功：dist\定位模拟器-1.9.19.apk 6,379,137 字节。
 
-本次改动
-- assets/map.html：新增 normLng(v)；init() 里 lng 先归一；moveend 检测到 map.getCenter().lng 越界时 setView 拉回 [-180,180) 后 return；setMarker 的 Android.onPick 传 normLng(ln)；notifyRoute 的数组经度归一；applyRegion 用归一后的中心经度做 inPolys 判定。
-- Coord.java：新增 public static double normLng(double lng)（[-180,180] 内原样返回，否则 ((lng+180)%360+360)%360-180）。
-- MainActivity.java：readInputs 对 lng 归一（越界时回写 etLng 输入框）；doStart / MainMapBridge.onPick / onActivityResult(REQ_MAP, REQ_ROUTE) 全部用 Coord.normLng；MapActivity.java：onCreate 读取 lng、Bridge.onPick、Bridge.onRoute 均归一。
-- AndroidManifest.xml：versionCode 35 / versionName 1.9.18。
-- build-apk.ps1 构建成功：dist\定位模拟器-1.9.18.apk 6,326,567 字节。
-
-真机验证（OPPO PHM110 / Android 15，1.9.17 → 1.9.18 覆盖安装 install -r：Success）
-1) 旧版本残留的越界输入（22.325231, -245.836794）：启动 1.9.18 后地图初始化即自动纠正，状态「已选点：22.325231, 114.163206」，etLng=114.163206。
-2) 点「开始模拟」：状态「运行中 · 注入 22.325231, 114.163206」；dumpsys activity services 显示 MockService 运行；dumpsys location 的 gps last location=22.33****,114.16**** mock；悬浮窗「模拟中 22.325231, 114.163206」；地图蓝点落在香港深水埗嘉福中心附近（高德底图）。
-3) 世界副本回归：点停止 → 连点缩小 14 次 → 连续 6 次从右往左大幅横拖（累计超过一个世界宽度，必然跨多个副本）→ 点地图选点 → 状态「已选点：15.634591, 45.100262」，etLng=45.100262 在正常范围，地图未漂到副本。
-4) 恢复香港测试态：输入 22.325231 / 114.163206 → 开始模拟（运行中 · 注入 22.325231, 114.163206）→ 停止并 force-stop → 重新启动（地图居中香港）→ 点「开始模拟」→ 状态「运行中 · 注入 22.325231, 114.163206」，截图 hk18_5.png。
+真机验证（OPPO PHM110 / Android 15，覆盖安装 install -r：Success）
+1) 主界面：全屏地图、搜索胶囊、定位/模拟路线分段、状态胶囊、右侧三圆钮（收藏夹角标 3、图层、实际位置）、定位卡（地名/地址 + 坐标/海拔/精度 chip + 手动输入/粘贴 + 开始定位）；逆地理编码成功（郢城镇·荆州站 / 荆州沙市机场 / 深水埗区·通州大厦）。
+2) 搜索弹层：输入 22.325231,114.163206 触发坐标识别行（按 GCJ-02 解释），点击后地图跳到香港西九龙，状态胶囊「已选点：22.325231, 114.163206」，最近搜索写入。
+3) 开始定位：胶囊「运行中 · 注入 22.327961, 114.158208」（WGS84），卡片副标题「● 运行中 00:00:0x · 100 ms/次」，主按钮变红「停止并恢复真实定位」；悬浮窗「模拟中 … 停止/关闭」；点悬浮窗「停止」恢复「▶ 开始定位」。
+4) 手动输入弹层（修复后）：四格完整可见、键盘弹出时弹层整体上移、底部「粘贴坐标 / 确定并定位」可见；把纬度改为 39.9042 点「确定并定位」→ 键盘收起、弹层关闭、状态胶囊「已应用 39.904200, 114.163206」、逆地理编码「揣骨疃镇 河北省张家口市阳原县揣骨疃镇」、地图图钉移动、心形为未收藏空心。
+5) 路线：地图页依次点 2 个途经点 → 确定路线 → 回到主界面路线段，出现「① 起点 39.906,114.162」「② 终点 39.906,114.163」chips，主按钮「开始路线模拟」可用；开始后胶囊「运行中 · 10% · 剩余 99 m」→「65% · 剩余 39 m」，地图「起/终/模拟位置」随进度移动，悬浮窗「汽车 去程 xx% / 坐标 / 进度条 停止 关闭」；到终点后自动「回程 xx%」；悬浮窗停止后胶囊「已规划 · 0.1 km · 约 1 分钟」，主按钮回「开始路线模拟」。
+6) 实测与日志：当前状态卡（未运行·真实定位 / 模式 — / 注入坐标 WGS84 — / 进度剩余速度 —）；最近注入记录逐秒路线行（23:17:33 路线 84% 39.905165, 114.156654 … 23:17:46 路线 50% 39.905153, 114.156215）与定点行（23:10:31 定点 22.327961, 114.158208）；清空入口可见。
+7) 设置：模拟参数四个下拉完整显示「GCJ-02（高德）/ 完整 / 不开启 / 100 ms」；悬浮窗与系统（悬浮窗已授权 / 地图页 / 模拟位置设置）；离线地图包（内置荆州城区 z10–15 1138 张，本机缓存 3637 张 44.4 MB）。
+8) 收藏：点定位卡心形 → 红心 + 提示「已收藏 · 长按心形可改备注」，长按弹「修改备注 / 删除此收藏 / 取消」；收藏夹弹层标题「收藏夹 · 位置 3 · 路线 0」，含「位置收藏 3 / 路线收藏 0」分页、搜索框、3 条收藏；点首条「飞机场 · 30.293010,112.447763」弹层关闭、地图定位荆州沙市机场、心形红心。
+9) 折叠把手：定位卡点把手 → 折叠为「把手 + 地名/地址 + 心形 + 开始定位」，再点（折叠后把手随卡片下移）→ 恢复完整卡片。
+10) 地图点选：点地图空白处 → 状态胶囊「已选点 · 39.905664, 114.162841」、逆地理编码「揣骨疃镇」、卡片坐标同步。
+说明：屏幕左上角黄绿「60/120」为 OPPO 系统帧率叠层，非本应用问题。
+未覆盖的手测项：搜索弹层中文关键词 inputtips 联想（本轮仅用坐标直搜验证）、未选模拟应用时的警告条样式。
 
 产物
-- 定位模拟器-1.9.18.apk（6,326,567 字节）
-- 定位模拟器-1.9.18-APK压缩包.zip（6,170,066 字节，APK + 1.9.18 更新说明.txt）
-- 截图：hk18_3.png（跨世界副本后选点正常）、hk18_5.png（香港模拟运行中）
+- 定位模拟器-1.9.19.apk（6,379,137 字节）
+- 定位模拟器-1.9.19-APK压缩包.zip（6,212,962 字节，APK + 1.9.19 更新说明.txt）
+- 截图：D:\REA\work\v1919_1.png … v1919_40.png（主界面/搜索/运行/手动/路线/日志/设置/收藏/折叠）

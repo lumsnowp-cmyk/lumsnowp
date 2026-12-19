@@ -15,7 +15,7 @@
   .pick-icon { background: none; border: none; }
   .pin {
     width: 26px; height: 26px; box-sizing: border-box;
-    border-radius: 50% 50% 50% 0; background: #FF6D00; border: 2.5px solid #fff;
+    border-radius: 50% 50% 50% 0; background: #2563EB; border: 2.5px solid #fff;
     box-shadow: 0 3px 8px rgba(0,0,0,.45); transform: rotate(-45deg); position: relative;
   }
   .pin:after { content: ''; position: absolute; left: 7px; top: 7px; width: 9px; height: 9px; border-radius: 50%; background: #fff; }
@@ -57,7 +57,7 @@
   }
   #legend .row { display: flex; align-items: center; gap: 6px; }
   #legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
-  #legend .i-pin { width: 9px; height: 9px; border-radius: 50% 50% 50% 0; background: #FF6D00; border: 1.5px solid #fff; transform: rotate(-45deg); }
+  #legend .i-pin { width: 9px; height: 9px; border-radius: 50% 50% 50% 0; background: #2563EB; border: 1.5px solid #fff; transform: rotate(-45deg); }
   #legend .i-sim { background: #2F7BE8; border: 2px solid #fff; box-shadow: 0 0 0 2px rgba(47,123,232,.25); }
   #legend .i-me  { background: #00A870; border: 2px solid #fff; box-shadow: 0 0 0 2px rgba(0,168,112,.25); }
   .num-icon { background: none; border: none; }
@@ -68,6 +68,7 @@
     font: bold 14px/24px sans-serif; text-align: center;
   }
   .num.end { background: #2E7D32; }
+  /* 1.9.19：主屏不再显示左上角图例（选点卡已说明颜色语义） */
   /* 实际位置：绿点 + 精度圈 */
   .me-icon { background: none; border: none; }
   .me {
@@ -127,7 +128,7 @@
     // 每次进页面先清掉上一次残留的模拟点 / 实际点，保证地图上只有一个目标图钉
     resetOverlays();
     var lg = document.getElementById('legend');
-    if (lg) { lg.style.display = (mode === 'home') ? 'block' : 'none'; }
+    if (lg) { lg.style.display = 'none'; }
     try { LAYERS = JSON.parse(specJson); } catch (e) { LAYERS = []; }
     try {
       var pj = JSON.parse(polyJson);
@@ -270,7 +271,7 @@
     if (previewLine) { map.removeLayer(previewLine); }
     for (var i = 0; i < previewMarkers.length; i++) map.removeLayer(previewMarkers[i]);
     previewMarkers = [];
-    previewLine = L.polyline(arr, { color: '#2E7D32', weight: 5, opacity: 0.9 }).addTo(map);
+    previewLine = L.polyline(arr, { color: '#2563EB', weight: 5, opacity: 0.9 }).addTo(map);
     previewMarkers.push(L.marker(arr[0], { icon: L.divIcon({ className: 'num-icon', html: '<div class="num">起</div>', iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(map));
     previewMarkers.push(L.marker(arr[arr.length - 1], { icon: L.divIcon({ className: 'num-icon', html: '<div class="num end">终</div>', iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(map));
     map.fitBounds(previewLine.getBounds(), { padding: [40, 40], maxZoom: 17 });
