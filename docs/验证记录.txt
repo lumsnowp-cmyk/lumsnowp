@@ -1,39 +1,34 @@
-定位模拟器 v1.9.20 验证记录
-APK：dist\定位模拟器-1.9.20.apk（6,366,776 字节，SHA-256 56D3DABA03D80AD17F681867B55E1138CA36E34AA474795E16BFFC60C246602B）
-versionCode 37 / versionName 1.9.20；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与历史一致）
+定位模拟器 v1.9.21 验证记录
+APK：dist\定位模拟器-1.9.21.apk（6,366,776 字节，SHA-256 F458E421C377A61897A01D2571DAB269F6704DD51B3B07E6FEAEB5E8739F70E4）
+versionCode 38 / versionName 1.9.21；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与历史一致）
 设备：OPPO PHM110（Android 15 / SDK 35，1080x2412），adb serial 995a270f
 日期：2026-12-20
 
-本次内容（1.9.20：路线模拟改版 + 去掉老版蓝顶选点页）
-- 删除：MapActivity.java、res/layout/activity_map.xml；AndroidManifest 去掉 MapActivity 条目，版本 37 / 1.9.20。
-- 新增：MapLayers.java（承接原 MapActivity 的图层表 LAYERS / 子图层 Sub / polys / layerIsGcjAt / layerSpecJson / jsString / distanceMeters 等静态定义与工具，MainActivity 22 处 + MockService 1 处引用同步替换）。
-- Prefs.java：新增路线草稿 KEY_ROUTE_DRAFT=route_draft_v1920，loadRouteDraft / saveRouteDraft，格式 gcj|lat,lng;lat,lng（最多 8 点）。
-- map.html：新增 homeRoute 模式（home 下点地图 → addRoutePoint 编号圆点+折线）；addCenterRoutePoint（＋加点=地图中心）；通知桥 Android.onRoute(JSON) / Android.onRouteFull()；setRoutePoints(arr,silent)；setHomeRoute(on)（进路线段隐藏单点图钉，回定位段清草稿折线与预览）；fitRoute()（已规划折线优先，其次草稿，fitBounds paddingTopLeft[30,200] / paddingBottomRight[86,390] maxZoom17，避开顶部三件套/右侧圆钮/底部卡片）；预览与编号统一 #2563EB / 终点 #059669。
-- MainActivity.java：onCreate 恢复路线草稿；refreshRouteChips 重写（空态提示「点地图加途经点（至少 2 个）」、节点 chip 纯展示最多 6 枚 + …共 N 点、底部四等宽操作位「看全程 ⤢ / 收藏路线 / ↶ 撤销 / 清空」、未就绪置灰）；「＋ 加点」chip 调 addCenterPointToRoute()；新增 syncMainMapRouteView / handleMainMapRoute / sameAsMapRoute / undoRoutePointOnMap / clearRoutePointsOnMap / invalidatePreview / saveRouteDraft / routeDraftDisplayJson；setSegment 切段同步地图（定位段恢复单点图钉，路线段隐藏图钉并 fit 已有路线）；onCapsuleClick 路线段直接看全程；openPreview 不再跳页改 fitRoute；stopMock 停止后在路线段保留路线并 fit 全程；requestThenStartRoute 加 routePlanning 守卫；MainMapBridge 新增 onRoute / onRouteFull 与 onPick 的 SEG_ROUTE 守卫。
-- activity_main.xml：chipRouteAdd 从参数行末尾挪到最前，改为主色蓝底白字 32dp（ui_bg_btn_primary，13sp 粗体，padding 14dp）；路线卡链接行改为 4 个 weight=1 的等宽操作位（btnRouteViewLink / btnRouteFavLink / btnRouteUndo / btnRouteClear）；tvToast 从底部 bottom|center 改 top|center（marginTop 196dp）不再盖卡片。
-- proguard-rules.pro：删除 MapActivity / MapActivity$Bridge 的 keep 规则。
-- build-apk.ps1 构建成功：dist\定位模拟器-1.9.20.apk 6,366,776 字节（classes.dex SHA-256 48B5FBC062544814285AB1C57EC4B03AAA470128D33EEDB9BDC6C0271B393825，完整性自洽检查 OK）。
+本次内容（1.9.21：按 1.9.20 审查意见补强细节）
+- map.html：新增 ghostLine 与 setGhostPath(arr)（L.polyline #2563EB weight 4 opacity 0.38 dashArray '8 8' interactive false）/ clearGhostPath()；clearPreviewPath() 末尾调用 clearGhostPath()，setHomeRoute(false) 会一并清掉虚线。
+- MainActivity.java：
+  · showRouteOnMainMap 重构为 previewDisplayJson()（previewLats/Lngs 经 mapGcj→Coord.fromWgs84 转 GCJ02 生成 [[lat,lng],...]）；新增 showGhostRouteOnMap()（loadUrl setGhostPath(json)）、clearGhostOnMap()、onRunStoppedOnMap()（路线段→syncMainMapRouteView+fitRoute；定位段→clearRouteOnMainMap）。
+  · syncMainMapRouteView() 定位段逻辑：lastRunning&&runModeRoute→showGhostRouteOnMap，否则 clearGhostOnMap；setSegment 定位段分支在 setHomeRoute(false)+pushMarker 后按运行状态补画虚线；onPageFinished 同步；applyState 末尾检测运行状态变化（覆盖悬浮窗/通知栏停止）触发 onRunStoppedOnMap 或补画虚线。
+  · refreshPrimary 路线按钮：运行中红色停止；rn>=2 蓝底白字「▶ 开始路线模拟」；否则灰底（ui_bg_chip_slate）+ #64748B 文字，rn==1「还差 1 个途经点 · 再点一下地图」、rn==0「点地图加途经点（至少 2 个）」，仍 enabled，点击走 requestThenStartRoute（<2 时只 setStatus+showHint）。
+  · Prefs.java：新增 getString(Context,String,String) / saveString(Context,String,String)。onCreate 读取 route_mode_v1921 / route_loop_v1921 / route_speed_v1921 / route_snap_v1921；新增 saveRouteUiPrefs() 在 onPause 调用；spScene 的 OnItemSelectedListener 用 first 标志忽略首次回调，避免启动时 applyScene(0) 覆盖已保存速度/循环。
+  · 日志页：标题「最近注入记录 · WGS84 坐标」；空提示「运行模拟后，这里会记录每次注入的坐标（WGS84，最多 50 条）。卡片/搜索用的是 GCJ-02，数值差几百米属正常。」；坐标行「注入坐标（WGS84 注入值）：…/—」。
+- activity_main.xml：上述日志页文案同步；AndroidManifest.xml：versionCode 38 / versionName 1.9.21。
+- build-apk.ps1 构建成功：dist\定位模拟器-1.9.21.apk 6,366,776 字节（classes.dex SHA-256 4621311B0BF6EA1B5B1A65EB9BD7200D7DC2B22B2C1A6E61B11AAFA62675140A，完整性自洽检查 OK）。
 
-真机验证（OPPO PHM110 / Android 15，覆盖安装 install -r：Success）
-1) 启动进入「定位」段正常：全屏地图、单点图钉、地名卡片（高阳镇·南海加油站 30.744282,112.458042 附近）、开始定位主按钮。
-2) 点「模拟路线」段：单点图钉消失；胶囊「未设置路线 · 直接点地图加途经点」；路线卡参数行最前为蓝底白字「＋ 加点」，其后 汽车·40 km/h｜直线连点｜循环；底部「看全程 ⤢｜收藏路线｜↶ 撤销｜清空」全可见（未就绪时灰字）。
-3) 直接点地图 2 次：地图出现蓝色连线与 ①（蓝）②（绿）编号圆点；胶囊「已添加途经点 ② · 共 2 个点」；节点 chips「① 起点 30.747,112.457」「② 终点 30.747,112.460」；「看全程/收藏路线/撤销/清空」变可点。
-4) 点「＋ 加点」：以地图中心新增 ③，② 由终点变「途经」，③ 为「终点」；胶囊「已添加途经点 ③ · 共 3 个点」。
-5) 点「↶ 撤销」：③ 移除，恢复 2 点，② 变回终点；提示「已撤销上一点 · 剩 2 个点」。
-6) 开始路线模拟（直线连点）：运行 7%→18%→…… 剩余 309 m→273 m；地图「起/模拟位置/终」随进度移动；悬浮窗「汽车 去程 10%…20%」；点悬浮窗「停止」→ 胶囊「已规划 · 0.3 km · 约 1 分钟」、主按钮回「开始路线模拟」、地图保留路线并自动缩回全程视野（随后修复 padding 后复测 起/终 均在安全区内）。
-7) 切「定位」段：路线折线与编号点隐藏，恢复单点图钉与定位卡；切回「模拟路线」：已规划路线与节点 chips 恢复并自动 fit。
-8) 点「清空」：地图路线与点清空；胶囊「已清空路线 · 直接点地图重新添加途经点」；chips 回空态提示；四个操作位恢复灰字。
-9) 草稿持久化：再点 2 点 → adb am force-stop 强杀 → 重开进入「模拟路线」：胶囊「已选路线 · 2 个点」、地图 ①② 与连线恢复、chips 恢复。
-10) 拖圆点：从 ① 长按拖到新位置松手 → 坐标更新「已更新途经点 · 共 2 个点」。
-11) 「看全程 ⤢」：fit 后 ①② 均在安全区内（顶部三件套下方、底部卡片上方、右侧圆钮左侧）；修复前 padding 用了 470/780 导致 ② 压卡片边缘，改为 200/390 后留白舒适。
-12) 沿道路模式（汽车·沿道路·循环）：高德/OSRM 规划成功并运行（去程/回程切换、悬浮窗「汽车·沿道路 去程 xx%」、剩余里程递减），悬浮窗停止正常，无崩溃。
-13) 日志检查：logcat 无 AndroidRuntime 异常。
+真机验证（OPPO PHM110 / Android 15，覆盖安装）
+1) 启动恢复路线段：2 点草稿恢复、主按钮蓝底「▶ 开始路线模拟」。
+2) 点「清空」：主按钮变灰底灰字「点地图加途经点（至少 2 个）」（u1921_2）；点地图 1 次：① 起点 chip 出现，主按钮灰底「还差 1 个途经点 · 再点一下地图」（u1921_3）。
+3) 再加第 2 点：主按钮恢复蓝底「▶ 开始路线模拟」，起始/终点 chips 齐；点主按钮启动直线连点路线。
+4) 运行中切到「定位」段（u1921_4）：地图出现半透明蓝色虚线整条路线，模拟位置蓝点沿线推进，胶囊「运行中 · 21% · 剩余 226 m」，定位卡显示运行中状态，主按钮红色停止。
+5) 点悬浮窗「停止」：虚线立即清掉，胶囊回「已选点 · 30.744282, 112.458458」，主按钮回蓝底「▶ 开始定位」（u1921_5）。
+6) 切到「实测与日志」（u1921_6）：标题「最近注入记录 · WGS84 坐标」，空态坐标行「注入坐标（WGS84 注入值）：—」，列表按时间倒序显示「路线 xx% 30.xxxxxx, 112.xxxxxx」。
+7) 设置记忆：路线段把「直线连点」切为「✓ 沿道路」→ 按 HOME 回桌面触发 onPause → force-stop 强杀 → 重开进路线段（u1921_7）：「✓ 沿道路」仍选中，副标题「去程/回程分别沿道路规划 · 不逆行」，2 点草稿仍在，说明 mode/snap 持久化生效。
+8) logcat 检查：无 mockloc / AndroidRuntime 异常。
 说明：
 - 左上角绿/黄「120」为 OPPO 系统帧率叠层，非本应用问题。
-- 沿道路在本测试点（乡村道路）会把偏离路网的点吸附到最近可行驶道路：规划结果（0.1 km）比两点直线（0.26 km）短、起终点坐标重合只看到「终」标记，为路网数据吸附所致；切「直线连点」正常显示 ①② 与折线。
-- 未覆盖手测：往返 N 次模式与单次模式在本版下的组合、GPX 导入超 8 点、保存为收藏路线、图层切换时草稿坐标换算。
+- 未覆盖手测：速度/循环方式切换后的重启恢复（与沿道路共用同一保存/读取路径 saveRouteUiPrefs/onCreate）、通知栏停止触发虚线清除（applyState 分支）、多次切段反复画/清虚线的边界。
 
 产物
-- 定位模拟器-1.9.20.apk（6,366,776 字节）
-- 定位模拟器-1.9.20-APK压缩包.zip（APK + 1.9.20 更新说明.txt）
-- 截图：D:\REA\work\t1920_2.png（路线段空态）、t1920_3.png（直点地图 2 点）、t1920_4.png（＋加点）、t1920_5.png（撤销）、t1920_8.png（停止后保留路线）、t1920_12.png（强杀重开草稿仍在）、t1920_17.png（看全程）、t1920_19.png（停止自动 fit）、t1920_25.png（沿道路停止）、t1920_31.png（最终包冒烟）
+- 定位模拟器-1.9.21.apk（6,366,776 字节）
+- 定位模拟器-1.9.21-APK压缩包.zip（6,203,283 字节：APK + 1.9.21 更新说明.txt）
+- 截图：D:\REA\work\u1921_2.png（清空后灰按钮）、u1921_3.png（1 点灰按钮提示）、u1921_4.png（定位段半透明虚线+蓝点）、u1921_5.png（悬浮窗停止后虚线清除）、u1921_6.png（日志页 WGS84 标注）、u1921_7.png（重启后沿道路仍勾选）

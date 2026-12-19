@@ -327,6 +327,18 @@
     if (previewLine) { map.removeLayer(previewLine); previewLine = null; }
     for (var i = 0; i < previewMarkers.length; i++) map.removeLayer(previewMarkers[i]);
     previewMarkers = [];
+    clearGhostPath();
+  }
+
+  // 1.9.21：路线运行中切回「定位」段时，留一条半透明虚线示意的路线，避免只剩胶囊进度让人以为停了
+  var ghostLine = null;
+  function setGhostPath(arr) {
+    clearGhostPath();
+    if (!map || !arr || arr.length < 2) return;
+    ghostLine = L.polyline(arr, { color: '#2563EB', weight: 4, opacity: 0.38, dashArray: '8 8', interactive: false }).addTo(map);
+  }
+  function clearGhostPath() {
+    if (ghostLine) { map.removeLayer(ghostLine); ghostLine = null; }
   }
 
   /** 主界面面板展开/收起后 WebView 尺寸变化，让 Leaflet 重新测量容器。

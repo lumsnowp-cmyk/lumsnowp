@@ -71,6 +71,14 @@ public final class Prefs {
         sp(c).edit().putInt(key, value).apply();
     }
 
+    public static String getString(Context c, String key, String def) {
+        return sp(c).getString(key, def);
+    }
+
+    public static void saveString(Context c, String key, String value) {
+        sp(c).edit().putString(key, value).apply();
+    }
+
     /** 自定义路由服务地址；未配置返回 null，由调用方用默认值 */
     public static String loadRouteServer(Context c) {
         String raw = sp(c).getString(KEY_ROUTE_SERVER, "");

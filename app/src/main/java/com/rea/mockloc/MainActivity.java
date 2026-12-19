@@ -295,6 +295,12 @@ public class MainActivity extends Activity {
         refreshLocCard();
         refreshPrimary();
         refreshLogPage();
+        if (!state.running && wasRunning) {
+            // 1.9.21：悬窗/通知栏直接停掉时（不经过 stopMock）也要同步路线显示、清掉定位段半透明虚线
+            onRunStoppedOnMap();
+        } else if (state.running && !wasRunning && runModeRoute && segIndex != SEG_ROUTE) {
+            showGhostRouteOnMap();
+        }
         if (!state.running && !pendingStart && !routePlanning) {
             releaseBinder();
         }
@@ -373,7 +379,22 @@ public class MainActivity extends Activity {
         cbSnapRoad = (CheckBox) findViewById(R.id.cbSnapRoad);
         bind(spRouteMode, ROUTE_MODE_NAMES);
         bind(spRouteLoop, new String[]{"循环（来回走）", "往返（折返 N 次）", "单次（到终点停）"});
-        etSpeed.setText(ROUTE_SPEED_DEFAULTS[0]);
+        // 1.9.21：记住上次选的出行方式 / 循环方式 / 连点方式 / 速度（以前每次重开都回到 汽车·40·直线·循环）
+        int savedRouteMode = Prefs.getInt(this, "route_mode_v1921", 0);
+        if (savedRouteMode >= 0 && savedRouteMode < ROUTE_MODE_NAMES.length) {
+            spRouteMode.setSelection(savedRouteMode);
+        }
+        int savedRouteLoop = Prefs.getInt(this, "route_loop_v1921", 0);
+        if (savedRouteLoop >= 0 && savedRouteLoop <= 2) {
+            spRouteLoop.setSelection(savedRouteLoop);
+        }
+        String savedSpeed = Prefs.getString(this, "route_speed_v1921", null);
+        if (savedSpeed != null && savedSpeed.trim().length() > 0) {
+            etSpeed.setText(savedSpeed.trim());
+        } else {
+            etSpeed.setText(ROUTE_SPEED_DEFAULTS[Math.max(0, Math.min(ROUTE_SPEED_DEFAULTS.length - 1, savedRouteMode))]);
+        }
+        cbSnapRoad.setChecked(Prefs.getInt(this, "route_snap_v1921", 0) == 1);
         // 1.9.9：折返次数仅在「往返」模式显示
         spRouteLoop.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -472,8 +493,14 @@ public class MainActivity extends Activity {
         // ---- 场景模板 / GPX 导入导出 / 首次引导 ----
         bind((Spinner) findViewById(R.id.spScene), SCENES);
         ((Spinner) findViewById(R.id.spScene)).setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            private boolean first = true; // 1.9.21：跳过 Spinner 初次布局的自动回调，免得覆盖已记住的速度/循环设置
+
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (first) {
+                    first = false;
+                    return;
+                }
                 applyScene(position);
             }
 
@@ -797,7 +824,26 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        saveRouteUiPrefs();
         ui.removeCallbacks(heartBeat);
+    }
+
+    /** 1.9.21：记下路线卡上的出行方式 / 速度 / 循环方式 / 沿道路开关 */
+    private void saveRouteUiPrefs() {
+        try {
+            if (spRouteMode == null || spRouteLoop == null || etSpeed == null || cbSnapRoad == null) {
+                return;
+            }
+            Prefs.saveInt(this, "route_mode_v1921", spRouteMode.getSelectedItemPosition());
+            Prefs.saveInt(this, "route_loop_v1921", spRouteLoop.getSelectedItemPosition());
+            Prefs.saveInt(this, "route_snap_v1921", cbSnapRoad.isChecked() ? 1 : 0);
+            String v = etSpeed.getText() == null ? "" : etSpeed.getText().toString().trim();
+            if (v.length() > 0) {
+                Prefs.saveString(this, "route_speed_v1921", v);
+            }
+        } catch (Throwable ignore) {
+            // 忽略
+        }
     }
 
     @Override
@@ -1366,7 +1412,9 @@ public class MainActivity extends Activity {
             return;
         }
         if (routePoints.size() < 2) {
-            setStatus("直接点地图上的位置添加途经点，至少 2 个才能开始");
+            String msg = routePoints.size() == 1 ? "还差 1 个途经点，再点一下地图" : "直接点地图上的位置添加途经点，至少 2 个才能开始";
+            setStatus(msg);
+            showHint(msg);
             return;
         }
         if (Build.VERSION.SDK_INT >= 23
@@ -1421,10 +1469,10 @@ public class MainActivity extends Activity {
         previewLabel = null;
     }
 
-    /** 主界面地图画行驶路线（WGS84 → 当前图层显示坐标后交给 setPreviewPath） */
-    private void showRouteOnMainMap() {
-        if (!mapReady || webMap == null || previewLats == null || previewLats.length < 2) {
-            return;
+    /** previewLats 转成当前图层显示坐标的 JS 数组字符串；没有可用预览时返回 null */
+    private String previewDisplayJson() {
+        if (previewLats == null || previewLngs == null || previewLats.length < 2) {
+            return null;
         }
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < previewLats.length; i++) {
@@ -1436,7 +1484,49 @@ public class MainActivity extends Activity {
             sb.append(String.format(java.util.Locale.US, "[%.6f,%.6f]", d[0], d[1]));
         }
         sb.append(']');
-        webMap.loadUrl("javascript:setPreviewPath(" + sb + ")");
+        return sb.toString();
+    }
+
+    /** 主界面地图画行驶路线（WGS84 → 当前图层显示坐标后交给 setPreviewPath） */
+    private void showRouteOnMainMap() {
+        if (!mapReady || webMap == null) {
+            return;
+        }
+        String json = previewDisplayJson();
+        if (json == null) {
+            return;
+        }
+        webMap.loadUrl("javascript:setPreviewPath(" + json + ")");
+    }
+
+    /** 1.9.21：路线运行中切回「定位」段，地图上留一条半透明虚线示意路线还在跑 */
+    private void showGhostRouteOnMap() {
+        if (!mapReady || webMap == null) {
+            return;
+        }
+        String json = previewDisplayJson();
+        if (json == null) {
+            return;
+        }
+        webMap.loadUrl("javascript:setGhostPath(" + json + ")");
+    }
+
+    private void clearGhostOnMap() {
+        if (mapReady && webMap != null) {
+            webMap.loadUrl("javascript:clearGhostPath()");
+        }
+    }
+
+    /** 1.9.21：运行中→停止（含悬浮窗停止）后同步地图上的路线显示 */
+    private void onRunStoppedOnMap() {
+        if (segIndex == SEG_ROUTE) {
+            syncMainMapRouteView();
+            if (mapReady && webMap != null && routePoints.size() >= 2) {
+                webMap.loadUrl("javascript:(function(){try{fitRoute();}catch(e){}})()");
+            }
+        } else {
+            clearRouteOnMainMap();
+        }
     }
 
     /** 清除主界面地图上的行驶路线（模拟停止时） */
@@ -1527,7 +1617,16 @@ public class MainActivity extends Activity {
      * 只在「模拟路线」段生效。
      */
     private void syncMainMapRouteView() {
-        if (!mapReady || webMap == null || segIndex != SEG_ROUTE) {
+        if (!mapReady || webMap == null) {
+            return;
+        }
+        if (segIndex != SEG_ROUTE) {
+            // 1.9.21：定位段里如果路线还在跑，就画半透明虚线；否则把残影清掉
+            if (lastRunning && runModeRoute) {
+                showGhostRouteOnMap();
+            } else {
+                clearGhostOnMap();
+            }
             return;
         }
         if (previewLats != null && previewLats.length >= 2) {
@@ -2486,6 +2585,9 @@ public class MainActivity extends Activity {
                 if (segIndex == SEG_ROUTE) {
                     view.loadUrl("javascript:setHomeRoute(true)");
                     syncMainMapRouteView();
+                } else if (lastRunning && runModeRoute) {
+                    // 1.9.21：WebView 重建时路线正在跑、人停在定位段 → 补画半透明虚线
+                    showGhostRouteOnMap();
                 }
             }
 
@@ -3130,6 +3232,10 @@ public class MainActivity extends Activity {
                 if (prev == SEG_ROUTE) {
                     pushMarkerFromInputs(false); // 把单点图钉放回来
                 }
+                // 1.9.21：路线还在跑时，定位段地图上留半透明虚线路线（蓝点继续沿它移动）
+                if (lastRunning && runModeRoute) {
+                    showGhostRouteOnMap();
+                }
             } else {
                 webMap.loadUrl("javascript:setHomeRoute(true)");
                 syncMainMapRouteView();
@@ -3481,14 +3587,20 @@ public class MainActivity extends Activity {
             btnPrimary.setEnabled(false);
         }
         if (btnPrimaryRoute != null) {
+            int rn = routePoints.size();
             if (lastRunning && runModeRoute) {
                 btnPrimaryRoute.setBackgroundResource(R.drawable.ui_bg_btn_danger);
                 btnPrimaryRoute.setText("■ 停止并恢复真实定位");
                 btnPrimaryRoute.setTextColor(0xFFFFFFFF);
-            } else {
+            } else if (rn >= 2) {
                 btnPrimaryRoute.setBackgroundResource(R.drawable.ui_bg_btn_primary);
                 btnPrimaryRoute.setText("▶ 开始路线模拟");
-                btnPrimaryRoute.setTextColor(routePoints.size() >= 2 ? 0xFFFFFFFF : 0xFF94A3B8);
+                btnPrimaryRoute.setTextColor(0xFFFFFFFF);
+            } else {
+                // 1.9.21：不足 2 个点时别用蓝色主按钮（点了没反应容易懵），换成灰色提示态并直接写清还差几个
+                btnPrimaryRoute.setBackgroundResource(R.drawable.ui_bg_chip_slate);
+                btnPrimaryRoute.setText(rn == 1 ? "还差 1 个途经点 · 再点一下地图" : "点地图加途经点（至少 2 个）");
+                btnPrimaryRoute.setTextColor(0xFF64748B);
             }
             btnPrimaryRoute.setEnabled(true);
         }
@@ -3841,7 +3953,7 @@ public class MainActivity extends Activity {
             tvLogMode.setText("模式：" + (route ? "路线模拟" : "定点模拟")
                     + (route ? String.format(java.util.Locale.US, " · 速度 %.0f km/h", lastState.speedMps * 3.6)
                     : " · 保持坐标（" + intervalText() + "）"));
-            tvLogCoord.setText(String.format(java.util.Locale.US, "注入坐标（WGS84）：%.6f, %.6f",
+            tvLogCoord.setText(String.format(java.util.Locale.US, "注入坐标（WGS84 注入值）：%.6f, %.6f",
                     lastState.lat, lastState.lng));
             String extra;
             if (route) {
@@ -3859,7 +3971,7 @@ public class MainActivity extends Activity {
             tvLogState.setText("当前状态：未运行（真实定位）");
             tvLogState.setTextColor(0xFF0F172A);
             tvLogMode.setText("模式：—");
-            tvLogCoord.setText("注入坐标（WGS84）：—");
+            tvLogCoord.setText("注入坐标（WGS84 注入值）：—");
             tvLogDetail.setText("进度 / 剩余 / 速度：—");
             btnLogStop.setVisibility(View.GONE);
         }

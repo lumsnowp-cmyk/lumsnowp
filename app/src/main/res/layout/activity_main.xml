@@ -1005,7 +1005,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
-                        android:text="注入坐标（WGS84）：—"
+                        android:text="注入坐标（WGS84 注入值）：—"
                         android:textColor="#64748B"
                         android:textSize="13sp" />
 
@@ -1053,9 +1053,9 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="最近注入记录（最多 50 条）"
+                            android:text="最近注入记录 · WGS84 坐标"
                             android:textColor="#0F172A"
-                            android:textSize="15sp"
+                            android:textSize="14.5sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -1076,7 +1076,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="运行模拟后，这里会记录每次注入的坐标与模式。"
+                        android:text="运行模拟后，这里会记录每次注入的坐标（WGS84，最多 50 条）。卡片/搜索用的是 GCJ-02，数值差几百米属正常。"
                         android:textColor="#94A3B8"
                         android:textSize="12.5sp" />
 
