@@ -16,6 +16,7 @@ import android.text.TextUtils;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
@@ -385,14 +386,28 @@ public final class UpdateManager {
     }
 
     private static String readAll(InputStream in) throws IOException {
-        StringBuilder sb = new StringBuilder();
-        byte[] buf = new byte[4096];
-        int n;
-        while ((n = in.read(buf)) > 0) {
-            sb.append(new String(buf, 0, n, "UTF-8"));
+        // 1.9.23：先收齐字节再一次性按 UTF-8 解码，避免分块解码把中文等多字节字符从中间截断成乱码
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                if (n == 0) {
+                    continue;
+                }
+                if (bos.size() + n > 1024 * 1024) {
+                    throw new IOException("更新信息响应过大");
+                }
+                bos.write(buf, 0, n);
+            }
+            return new String(bos.toByteArray(), "UTF-8");
+        } finally {
+            try {
+                in.close();
+            } catch (Throwable ignore) {
+                // 忽略
+            }
         }
-        in.close();
-        return sb.toString();
     }
 
     // ------------------------------------------------------------ 下载 + 校验

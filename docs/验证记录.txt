@@ -1,41 +1,57 @@
-定位模拟器 v1.9.22 验证记录
-APK：dist\定位模拟器-1.9.22.apk（6,374,968 字节，SHA-256 EC7CCCB1903AEDEE69FBA96786CF68218F86503F449A0E5265680ADA5B415B94）
-versionCode 39 / versionName 1.9.22；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与历史一致）
+定位模拟器 v1.9.23 验证记录
+APK：dist\定位模拟器-1.9.23.apk（6,374,968 字节，SHA-256 6A6C2FCCD53F80DB2F3F13374F36529C852808DA3D5D8AAF060862733EACE5F4）
+versionCode 40 / versionName 1.9.23；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与历史一致）
 设备：OPPO PHM110（Android 15 / SDK 35，1080x2412），adb serial 995a270f
 日期：2026-12-20
 
-本次内容（1.9.22：处理 1.9.21 遗留的三项已知限制）
-一、路网吸附质检（新增 RouteQuality.java）
-- RouteQuality.Check check(double[] inLat,double[] inLng,double[] outLat,double[] outLng)：逐点计算到返回折线各线段最近距离，MAX_SNAP_METERS=200、MIN_LENGTH_RATIO=0.95、NOTE_SNAP_METERS=60。
-- 任一途经点偏离折线 >200 m 或折线总长 < 途经点直线总和×0.95 判失败；MainActivity.planLeg 对高德/OSRM 结果统一 screenRoad()，失败改 error「路网吸附异常：…」并继续回退下一家，planRoadRoute 最终回退直线连点；可接受且最大偏移 >60 m 时 detail 写「（途经点最大吸附偏移约 X m）」。logcat tag RouteQuality。
-- 调研：OSRM route 响应 waypoints[].distance 与请求参数 radiuses（实测 radiuses=60;60 返回 NoSegment，400;400 正常）；Mapbox Waypoint snappedDistance；高德 Web 路径规划不返回吸附距离，改由返回折线反推。
+本次内容（1.9.23：审查实测 1.9.22 并修复发现的问题）
+一、返回键关闭底部弹层
+- MainActivity 增加 onBackPressed()：sheetOpen != SHEET_NONE 时只 closeSheet()，否则走 super。覆盖搜索、手动输入坐标、路线高级设置、收藏夹弹层。
+- 参考：Android 预测性返回文档 https://developer.android.google.cn/guide/navigation/custom-back/predictive-back-gesture
 
-二、离线覆盖提示 chip
-- TileCache.localKeySnapshot(Context)（listFiles 快照 + 内置 ASSET_KEYS，不调用 fileFor 避免刷 LRU）与 isCachedFast；MainActivity 新增 tvOfflineCoverage（statusCapsule 下方 28dp 胶囊）、covExec 单线程池、scheduleOfflineCoverageCheck(delay)、computeOfflineCoverage()（当前视野 z10–min(15,sub.max)，含 label 层；>20000 张提示视野过大）。
-- 全缓存绿色「离线 ✓ 当前视野已预载（10–15 级）」；否则蓝色「离线覆盖 N% · 点此下载当前视野」；点 chip 走 onBounds→startOfflineFromBounds 下载缺失瓦片并刷新；onResume/applyMainLayer/applyMainRegionGcj 触发刷新；onDestroy 关闭线程池。
-- map.html 新增 scheduleViewReport()（防抖 500ms）→ reportViewBounds() → Android.onViewMoved(w,s,e,n,clat,clng)，挂 moveend/zoomend/init 后 650ms；MainMapBridge.onViewMoved 校验后更新边界并 scheduleOfflineCoverageCheck(350)。
+二、设置页清理遗留死按钮与旧文案
+- 删除 activity_main.xml 中 btnMap（1.9.20 起 MapActivity 已删，btnMap 无引用无监听），btnDev 改 match_parent 占满。
+- tvOfflineInfo 文案改为「点下方按钮可下载当前视野缺失瓦片，长按可强制重下」「有网时自动追新，长按下方按钮可强制刷新当前视野」。
 
-三、GPX/KML 长轨迹草稿
-- Prefs.loadRouteDraft/saveRouteDraft 改读写 filesDir/route_draft.txt（.tmp + rename 原子替换），首次兼容读取旧键 route_draft_v1920，保存成功后移除旧键，写文件失败兜底回 SharedPreferences。
-- MainActivity.saveRouteDraft 去掉 >8 清空；loadRouteDraftPoints 上限 5000；evalJs() 改走 webMap.evaluateJavascript（失败回退 loadUrl），大 JSON 的 setPreviewPath/setGhostPath/setRoutePoints 使用。
-- map.html redrawRoute：pts.length>8 只画蓝色折线 + 两个 interactive:false 的「起」「终」divIcon，不再为每点建可拖 marker。
-- addCenterPointToRoute / MainMapBridge.onRouteFull 在 routePoints>8 时提示长轨迹手动上限 8 个可清空；doStartRoute 对 >8 点且方勾选「沿道路」不请求规划，直接 setPreview + applyRoute(wgs, modeName+"·长轨迹", false,0)，提示「长轨迹按原轨迹点依次模拟，不再重新规划道路」；refreshRouteChips 长轨迹显示 chipRouteSnap「轨迹原样」灰、副标题「长轨迹原样模拟 · 不重新规划道路」、节点只显示起/终两个坐标 chip（第三个「共 N 点」会裁掉，已去掉，总点数看胶囊「已选路线 · N 个点」）。
-- AndroidManifest.xml：versionCode 39 / versionName 1.9.22。
-- build-apk.ps1 构建成功：dist\定位模拟器-1.9.22.apk 6,374,968 字节，完整性自洽检查 OK，apksigner 验签证书与历史一致。
+三、GPX / KML 解析与导出兼容性
+- 重写 GpxRoute.java：按 GPX 1.1（https://www.topografix.com/gpx/1/1/ 、https://www.topografix.com/GPX/1/1/gpx.xsd ）同时支持 trkpt / rtept / wpt（优先级 trkpt>rtept>wpt），属性顺序不限、单/双引号均可、支持命名空间前缀；KML coordinates 支持前缀。
+- MAX_POINTS=5000，parse(text, boolean[] truncatedOut) 回传是否截断；readAll 上限 8MB，finally 关流。
+- 单测 D:\REA\work\gpx_test\TestGpx.java：single=3、rtept=3、6000→5000 truncated=true、mixed 属性顺序=2、带前缀 KML=2、trk 优先于 rte/wpt。
+- 导出：API>=29 用 MediaStore.Downloads（DISPLAY_NAME rea-mockloc-route.gpx、MIME application/gpx+xml、RELATIVE_PATH Download/、IS_PENDING 1→0，失败删除 uri）；API<29 用 ACTION_CREATE_DOCUMENT（REQ_EXPORT_GPX=1007 / pendingExportGpx），onActivityResult 写 openOutputStream("wt")。
+- 参考：Android 存储用例 https://developer.android.google.cn/training/data-storage/use-cases?hl=zh-cn
+
+四、离线覆盖提示与点击下载口径统一
+- 复现：1.9.22 主屏显示绿色「离线 ✓ 当前视野已预载（10–15 级）」，点一下却提示「离线包 10–15 级：53 张待下载」。根因：覆盖 chip 用的是打开面板前的旧视野边界，点 chip 时 reportBounds() 拿到按当前容器尺寸的新视野，多出 53 张；旧代码只在 moveend/zoomend 上报视野，容器 resize / fit 动画结束 / 从系统文件选择器返回时可能没同步。
+- 修复：map.html 增加 map.on('resize', scheduleViewReport)、fitRoute 后 700ms 补报、mapResize 300ms 后补报；MainActivity.onResume 先 webMap.loadUrl("javascript:reportViewBounds()") 再延迟 900ms 算覆盖。
+- countMissing 改 localKeySnapshot + isCachedFast 纯内存比对（配合 1.9.22 的 localKeySnapshot；参考 ANR 文档 https://developer.android.google.cn/topic/performance/issues/anr ）。
+
+五、后台与路线规划稳定性
+- MockService.onStartCommand 已 startForeground，但 startMock/startRoute 失败（缺模拟位置权限、路线不足 2 点、总长 <1m、setup 失败）时原会残留「模拟定位服务运行中」通知；新增 abandonIdleForeground()（!running 时 stopForeground(true)+stopSelf()）在这些失败分支调用，running=true 热切换失败不撤。
+- MainActivity.planLeg 两家路网都失败且返回为空时的 null 兜底，返回 error「无可用路线」；planRoadRoute 改 fwdOk/ret 判空，记录回程吸附偏移 retSnap，界面显示 max(fwdSnap,retSnap)。
+- UpdateManager.readAll 原每 4096 字节分块 new String(...,"UTF-8") 会把中文多字节截断成乱码；改 ByteArrayOutputStream 收齐后一次解码，上限 1MB，finally 关流（参考 STR50-J https://wiki.sei.cmu.edu/confluence/display/java/STR50-J.+Use+the+appropriate+method+for+counting+characters+in+a+string ）。
+
+六、细节
+- updateRouteInfo：直线距离 <1000m 显示「直线约 %.0f m」，否则 km（3 个相近点不再显示 0.0 km）。
+- GPX 导出成功：胶囊短句「已导出 GPX 到系统下载目录」/「已导出 GPX 到所选位置」，Toast 显示完整实际文件名（MediaStore 重名自动追加序号）。
+- AndroidManifest.xml：versionCode 40 / versionName 1.9.23。
+- build-apk.ps1 构建：dist\定位模拟器-1.9.23.apk 6,374,968 字节，完整性自洽检查 OK，apksigner 验签证书与历史一致；APK 内 assets/map.html 含 1.9.23 修改。
 
 真机验证（OPPO PHM110 / Android 15，覆盖安装）
-1) 旧草稿迁移：升级后启动路线段恢复原 2 点（①起点 30.748,112.459 / ②终点 30.746,112.461）且「✓ 沿道路」保留。
-2) 离线覆盖：定位段蓝色「离线覆盖 91% · 点此下载当前视野」；路线段 fit 后变绿「离线 ✓ 当前视野已预载（10–15 级）」；双指缩放/平移后刷新为 93%；点 chip 后胶囊/toast「离线包 10–15 级完成：新下载 11 / 11 张，跳过已保存 144 张，用时 0 s」，chip 变绿 100%。
-3) 路网质检：村庄两点 Amap route=706m straight=287m maxSnap=98m(第2点) ok=true → 接受并沿路绕行 706 m；另两点 route=422m straight=199m maxSnap=116m ok=true 接受；地里两点 Amap route=16m straight=74m maxSnap=65m ok=false（折线仅 16m 比直线 74m 还短），OSRM route=53m straight=74m maxSnap=66m ok=false → 两家均失败 → 自动回退直线连点，悬浮窗「汽车·直线 回程 87%」，地图起→终直线。logcat 有 RouteQuality.D 输出。
-4) GPX 长轨迹：PowerShell 生成 1500 点 GPX（30.7420→30.7480 lat、112.4560→112.4710 lng 带正弦摆动，94,686 字节）push 到 /sdcard/Download/rea-long-test.gpx；路线卡右上「…」→导入 GPX/KML→DocumentsUI 下载目录选中导入：胶囊「已选路线 · 1500 个点」，地图仅蓝色长折线+起/终标记，无卡顿；force-stop 重开后 1500 点草稿与折线仍在（files/route_draft.txt 生效）；点「开始路线模拟」瞬间启动，胶囊「运行中 · 1% · 剩余 5.9 km」，悬浮窗「汽车·长轨迹 去程 1%」，沿原轨迹推进；最终路线卡显示「长轨迹原样模拟 · 不重新规划道路」、chips 起 30.742,112.457 / 终 30.748,112.471、chip「轨迹原样」、副按钮撤销/清空保留。
-5) logcat 全程无 AndroidRuntime / FATAL EXCEPTION；dumpsys package 核对 versionName=1.9.22 versionCode=39。
+1) 返回键：打开路线高级设置后按系统返回键，弹层关闭、路线卡与胶囊仍在，App 未退出。
+2) 设置页：无「地图页」按钮，只有「模拟位置设置」；离线地图说明文案为「点下方按钮可下载当前视野缺失瓦片，长按可强制重下」「有网时自动追新，长按下方按钮可强制刷新当前视野」。
+3) GPX 导入：audit-single.gpx（单引号 trkpt 3 点）导入成功显示「已选路线 · 3 个点」；audit-6000.gpx（6000 点）导入胶囊/Toast 提示「已导入 5000 个轨迹点（WGS84）；文件超过 5000 点，仅保留前 5000 点，可开始路线模拟」；升级后旧 5000 点草稿仍恢复；测试完毕已清空草稿。
+4) GPX 导出：导出成功，/sdcard/Download/rea-mockloc-route.gpx（349 字节，含 creator="REA MockLoc 1.9.23" 与 3 个点）；重复导出生成 rea-mockloc-route.gpx (1)；胶囊「已导出 GPX 到系统下载目录」，Toast「已保存为 Download/rea-mockloc-route.gpx (1)」。
+5) 短路线显示：导入 audit-single.gpx 后路线高级设置显示「路线：3 个点 · 直线约 29 m · 无限循环」。
+6) 离线覆盖一致性：启动后 chip 绿色「离线 ✓ 当前视野已预载（10–15 级）」，点它触发 setStatus/toast「当前视野离线包已完整，无需下载」，不再出现绿色却要下载 53 张；下载完成后再点也是「无缺失」。
+7) 启动/停止定位回归：点「开始定位」→胶囊「运行中 · 注入 30.746572, 112.452579」、按钮「■ 停止并恢复真实定位」；点停止后 service 中无 MockService 记录，界面恢复「已选点 · …」「▶ 开始定位」。
+8) logcat 全程无 FATAL EXCEPTION；dumpsys package 核对 versionName=1.9.23 versionCode=40。
 说明：
+- 未单独真机验证的分支：Android 9 及以下 SAF 导出路径（本机 Android 15，仅代码分支/编译通过）；MockService 启动失败撤通知分支（OPPO 不允许 adb 改 mock_location appops，无法构造缺权限失败场景，代码已审阅）。
 - 左上角绿/黄「120」为 OPPO 系统帧率叠层，非本应用问题。
-- 未单独手测「吸附 >200 m 但折线不短」分支（同一 RouteQuality.check 逻辑，已有单测/日志验证）。
-- 测试文件 /sdcard/Download/rea-long-test.gpx 与测试草稿已在收尾时清理。
+- 测试文件 audit-single.gpx / audit-rtept.gpx / audit-6000.gpx / rea-mockloc-route.gpx / rea-mockloc-route.gpx (1) / ui_audit.xml 已从手机清理；测试草稿已清空。
 
 产物
-- 定位模拟器-1.9.22.apk（6,374,968 字节，SHA-256 EC7CCCB1903AEDEE69FBA96786CF68218F86503F449A0E5265680ADA5B415B94）
-- 定位模拟器-1.9.22-APK压缩包.zip（6,209,184 字节：APK + 1.9.22 更新说明.txt）
-- 1.9.22 更新说明.txt（3,819 字节）
-- 截图：D:\REA\work\u1922_2.png（旧草稿迁移+绿色已预载 chip）、u1922_5.png（质检判失败回退直线）、u1922_7.png（平移后离线覆盖 93%）、u1922_8.png（点 chip 下载完成）、u1922_16.png（1500 点 GPX 长折线）、u1922_17.png（强杀重开草稿恢复）、u1922_22.png（最终路线卡与离线 chip）
+- 定位模拟器-1.9.23.apk（6,374,968 字节，SHA-256 6A6C2FCCD53F80DB2F3F13374F36529C852808DA3D5D8AAF060862733EACE5F4）
+- 定位模拟器-1.9.23-APK压缩包.zip（6,211,393 字节：APK + 1.9.23 更新说明.txt）
+- 1.9.23 更新说明.txt（3,881 字节）
+- 截图：D:\REA\work\a1923_back.xml / a1923_sheet.xml（返回键关弹层）、a1923_settings.png（设置页无地图页）、a1923_trunc.png（6000→5000 截断提示）、a1923_offline.png（修复前覆盖不一致复现）、a1923_final_tap2.png（绿色 chip 点击无缺失）、a1923_more2.png（直线约 29 m）、a1923_export2.png（导出 Toast 完整文件名）、a1923_stopcheck.png（停止后恢复）

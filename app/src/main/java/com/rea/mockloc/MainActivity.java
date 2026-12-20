@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
     private static final int REQ_ROUTE = 1003;
     private static final int REQ_IMPORT_GPX = 1004;
     private static final int REQ_LOC_MAIN = 1005;
+    private static final int REQ_EXPORT_GPX = 1007;
 
     /** 场景模板：匀速 / 城市驾驶 / 日常步行 / 骑行（1.7.0） */
     private static final String[] SCENES = {"标准（匀速）", "城市驾驶", "日常步行", "骑行"};
@@ -183,6 +184,8 @@ public class MainActivity extends Activity {
     private int segIndex = SEG_LOCATE;
     private int tabIndex = TAB_LOCATE;
     private int sheetOpen = SHEET_NONE;
+    /** 1.9.23：Android 9 及以下走 ACTION_CREATE_DOCUMENT 时暂存待写入的 GPX 内容 */
+    private String pendingExportGpx;
     /** 卡片是否收起（只留地名 + 主按钮） */
     private boolean locCollapsed, routeCollapsed;
     /** 轻提示 / 胶囊瞬时文案 */
@@ -830,7 +833,11 @@ public class MainActivity extends Activity {
             }
         }
         // 1.9.22：回到前台刷新一次「当前视野离线覆盖」（期间可能在后台下过离线包）
-        scheduleOfflineCoverageCheck(500);
+        // 1.9.23：先让地图按当前容器尺寸重报一次真实 bounds，再算覆盖，避免拿旧视野报「已预载」
+        if (mapReady && webMap != null) {
+            webMap.loadUrl("javascript:reportViewBounds()");
+        }
+        scheduleOfflineCoverageCheck(900);
     }
 
     @Override
@@ -1988,14 +1995,16 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 final RouteProvider.RouteResult fwd = planLeg(mode, wgs[0], wgs[1], amapKey, server);
-                final double fwdSnap = fwd.ok()
+                final boolean fwdOk = fwd != null && fwd.ok();
+                final double fwdSnap = fwdOk
                         ? RouteQuality.check(wgs[0], wgs[1], fwd.lats, fwd.lngs).maxSnap : 0;
                 RouteProvider.RouteResult ret = null;
+                double retSnap = 0;
                 double[] outLat = null;
                 double[] outLng = null;
                 double split = 0;
                 boolean closed = false;
-                if (fwd.ok() && needLoop) {
+                if (fwdOk && needLoop) {
                     // 回程：途经点倒序后重新规划，得到一条独立、合法的 B→A 路线
                     int n = wgs[0].length;
                     double[] rLat = new double[n];
@@ -2005,7 +2014,8 @@ public class MainActivity extends Activity {
                         rLng[i] = wgs[1][n - 1 - i];
                     }
                     ret = planLeg(mode, rLat, rLng, amapKey, server);
-                    if (ret.ok()) {
+                    if (ret != null && ret.ok()) {
+                        retSnap = RouteQuality.check(rLat, rLng, ret.lats, ret.lngs).maxSnap;
                         int a = fwd.lats.length;
                         int b = ret.lats.length;
                         outLat = new double[a + b - 1];
@@ -2018,16 +2028,18 @@ public class MainActivity extends Activity {
                         split = polylineLength(fwd.lats, fwd.lngs);
                     }
                 }
-                if (!closed && fwd.ok()) {
+                if (!closed && fwdOk) {
                     // 单次模式，或回程规划失败：退回单条折线（三角波折返）
                     outLat = fwd.lats;
                     outLng = fwd.lngs;
                 }
+                final double fMaxSnap = Math.max(fwdSnap, retSnap);
                 final double[] fLat = outLat;
                 final double[] fLng = outLng;
                 final boolean fClosed = closed;
                 final double fSplit = split;
                 final RouteProvider.RouteResult fRet = ret;
+                final String fErr = fwd == null ? "无返回结果" : fwd.error;
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
@@ -2042,14 +2054,14 @@ public class MainActivity extends Activity {
                             detail = (hit ? "缓存命中的" : "已沿道路规划出的")
                                     + fLat.length + " 个折点路线"
                                     + (fClosed ? "（去程、回程分别规划，不逆行）" : "")
-                                    + (fwdSnap > RouteQuality.NOTE_SNAP_METERS
-                                    ? String.format(java.util.Locale.US, "（途经点最大吸附偏移约 %.0f m）", fwdSnap) : "");
+                                    + (fMaxSnap > RouteQuality.NOTE_SNAP_METERS
+                                    ? String.format(java.util.Locale.US, "（途经点最大吸附偏移约 %.0f m）", fMaxSnap) : "");
                             updateRouteCacheInfo();
                         } else {
                             setPreview(wgs[0], wgs[1], modeName + "·直线");
                             applyRoute(wgs[0], wgs[1], modeName + "·直线", false, 0);
                             String who = (amapKey != null && !amapKey.isEmpty()) ? "高德 / OSRM 均失败" : "OSRM";
-                            detail = "沿道路规划失败（" + who + "：" + fwd.error + "），已按直线连点";
+                            detail = "沿道路规划失败（" + who + "：" + fErr + "），已按直线连点";
                         }
                         // 1.9.2：开始路线模拟后不再自动跳到地图预览，直接留在主界面
                         setStatus((lastRunning ? "已开始路线模拟：" : "") + detail);
@@ -2081,7 +2093,13 @@ public class MainActivity extends Activity {
                 String e2 = (r2 == null || r2.error == null) ? "" : "；备选 " + r2.error;
                 return new RouteProvider.RouteResult(null, null, r.source, r.error + e2);
             }
-            return r2;
+            if (r2 != null) {
+                return r2;
+            }
+            if (r != null) {
+                return r;
+            }
+            return new RouteProvider.RouteResult(null, null, "route", "无可用路线");
         }
         return r;
     }
@@ -2169,8 +2187,12 @@ public class MainActivity extends Activity {
                 } else {
                     legs = " · 无限循环";
                 }
-                tvRouteInfo.setText(String.format(java.util.Locale.US, "路线：%d 个点 · 直线约 %.1f km%s",
-                        routePoints.size(), dist / 1000.0, legs));
+                // 1.9.23：短路线用米，避免 3 个相近点显示成「直线约 0.0 km」
+                String distText = dist < 1000
+                        ? String.format(java.util.Locale.US, "%.0f m", dist)
+                        : String.format(java.util.Locale.US, "%.1f km", dist / 1000.0);
+                tvRouteInfo.setText(String.format(java.util.Locale.US, "路线：%d 个点 · 直线约 %s%s",
+                        routePoints.size(), distText, legs));
             }
         }
         // 1.9.19：卡片上的节点 chips / 参数 chips / 胶囊 / 主按钮同步
@@ -2449,11 +2471,50 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------- 地图选址（1.9.20：已合并进主屏全屏地图）
 
     @Override
+    public void onBackPressed() {
+        // 1.9.23：底部弹层打开时，返回键先关弹层，不直接退出 App
+        if (sheetOpen != SHEET_NONE) {
+            closeSheet();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_IMPORT_GPX) {
             if (resultCode == RESULT_OK && data != null) {
                 handleImportResult(data);
+            }
+            return;
+        }
+        if (requestCode == REQ_EXPORT_GPX) {
+            String content = pendingExportGpx;
+            pendingExportGpx = null;
+            if (resultCode != RESULT_OK || data == null || data.getData() == null || content == null) {
+                return;
+            }
+            Uri uri = data.getData();
+            try {
+                java.io.OutputStream os = getContentResolver().openOutputStream(uri, "wt");
+                if (os == null) {
+                    throw new java.io.IOException("无法写入所选位置");
+                }
+                try {
+                    os.write(content.getBytes("UTF-8"));
+                    os.flush();
+                } finally {
+                    os.close();
+                }
+                String name = uri.getLastPathSegment();
+                if (name == null || name.isEmpty()) {
+                    name = "rea-mockloc-route.gpx";
+                }
+                setStatus("已导出 GPX 到所选位置");
+                Toast.makeText(this, "已保存为 " + name, Toast.LENGTH_LONG).show();
+            } catch (Throwable t) {
+                setStatus("导出失败：" + exportError(t));
             }
             return;
         }
@@ -2549,6 +2610,8 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private static final String GPX_EXPORT_NAME = "rea-mockloc-route.gpx";
+
     private void exportGpx() {
         if (routePoints.size() < 2) {
             setStatus("请先选至少 2 个途经点，再导出 GPX");
@@ -2556,16 +2619,94 @@ public class MainActivity extends Activity {
         }
         double[][] wgs = routePointsWgs84();
         String content = GpxRoute.toGpx(wgs[0], wgs[1], "rea-mockloc-route");
-        try {
-            java.io.File dir = new java.io.File(android.os.Environment.getExternalStorageDirectory(), "Download");
-            java.io.File out = new java.io.File(dir, "rea-mockloc-route.gpx");
-            java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
-            fos.write(content.getBytes("UTF-8"));
-            fos.close();
-            setStatus("已导出 GPX：Download/rea-mockloc-route.gpx");
-        } catch (Throwable t) {
-            setStatus("导出失败：" + t.getClass().getSimpleName());
+        if (Build.VERSION.SDK_INT >= 29) {
+            exportGpxToDownloads(content);
+            return;
         }
+        // 1.9.23：Android 9 及以下直接写公共 Download 目录需要存储权限（本应用没申请），改走系统「保存到」选择器
+        try {
+            pendingExportGpx = content;
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("application/gpx+xml");
+            intent.putExtra(Intent.EXTRA_TITLE, GPX_EXPORT_NAME);
+            startActivityForResult(intent, REQ_EXPORT_GPX);
+        } catch (Throwable t) {
+            pendingExportGpx = null;
+            setStatus("无法打开文件保存器");
+        }
+    }
+
+    /** Android 10+：通过 MediaStore 写入系统「下载」目录，无需存储权限，也不再直接写文件路径 */
+    private void exportGpxToDownloads(String content) {
+        Uri uri = null;
+        try {
+            android.content.ContentResolver cr = getContentResolver();
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, GPX_EXPORT_NAME);
+            cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/gpx+xml");
+            cv.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/");
+            cv.put(android.provider.MediaStore.Downloads.IS_PENDING, 1);
+            uri = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            if (uri == null) {
+                throw new java.io.IOException("系统未返回保存位置");
+            }
+            java.io.OutputStream os = cr.openOutputStream(uri);
+            if (os == null) {
+                throw new java.io.IOException("无法写入系统下载目录");
+            }
+            try {
+                os.write(content.getBytes("UTF-8"));
+                os.flush();
+            } finally {
+                os.close();
+            }
+            cv.clear();
+            cv.put(android.provider.MediaStore.Downloads.IS_PENDING, 0);
+            cr.update(uri, cv, null, null);
+            String shown = queryDisplayName(cr, uri, GPX_EXPORT_NAME);
+            // 1.9.23：胶囊放短句，完整文件名用 Toast 展示（MediaStore 重名时可能自动追加序号）
+            setStatus("已导出 GPX 到系统下载目录");
+            Toast.makeText(this, "已保存为 Download/" + shown, Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            if (uri != null) {
+                try {
+                    getContentResolver().delete(uri, null, null);
+                } catch (Throwable ignore) {
+                    // 忽略清理失败
+                }
+            }
+            setStatus("导出失败：" + exportError(t));
+        }
+    }
+
+    private static String queryDisplayName(android.content.ContentResolver cr, Uri uri, String fallback) {
+        android.database.Cursor c = null;
+        try {
+            c = cr.query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                String s = c.getString(0);
+                if (s != null && !s.isEmpty()) {
+                    return s;
+                }
+            }
+        } catch (Throwable ignore) {
+            // 忽略
+        } finally {
+            if (c != null) {
+                try {
+                    c.close();
+                } catch (Throwable ignore) {
+                    // 忽略
+                }
+            }
+        }
+        return fallback;
+    }
+
+    private static String exportError(Throwable t) {
+        String m = t.getMessage();
+        return (m != null && !m.isEmpty()) ? m : t.getClass().getSimpleName();
     }
 
     private void importRouteFile() {
@@ -2586,7 +2727,8 @@ public class MainActivity extends Activity {
             }
             InputStream in = getContentResolver().openInputStream(uri);
             String text = GpxRoute.readAll(in);
-            List<GpxRoute.Point> ps = GpxRoute.parse(text);
+            boolean[] truncated = new boolean[1];
+            List<GpxRoute.Point> ps = GpxRoute.parse(text, truncated);
             if (ps.size() < 2) {
                 setStatus("文件中没有解析到至少 2 个有效轨迹点");
                 return;
@@ -2602,9 +2744,11 @@ public class MainActivity extends Activity {
             closeSheet();
             setSegment(SEG_ROUTE);
             refreshRouteChips();
-            setStatus("已导入 " + ps.size() + " 个轨迹点（WGS84），可开始路线模拟");
+            setStatus("已导入 " + ps.size() + " 个轨迹点（WGS84）"
+                    + (truncated[0] ? "；文件超过 5000 点，仅保留前 5000 点" : "")
+                    + "，可开始路线模拟");
         } catch (Throwable t) {
-            setStatus("导入失败：" + t.getClass().getSimpleName());
+            setStatus("导入失败：" + exportError(t));
         }
     }
 
@@ -4717,10 +4861,10 @@ public class MainActivity extends Activity {
         String meta = TileCache.assetMeta(this);
         // 1.9.14：把内置包的区域/级别/张数/抓取日期写出来，用户能一眼判断底图有多旧
         tv.setText(meta == null
-                ? String.format(java.util.Locale.US, "本机缓存 %d 张 · %.1f MB\n长按「下载离线包」可刷新当前视野",
+                ? String.format(java.util.Locale.US, "本机缓存 %d 张 · %.1f MB\n点下方按钮可下载当前视野缺失瓦片，长按可强制重下",
                 n, bytes / 1048576.0)
                 : String.format(java.util.Locale.US,
-                "内置包：%s\n本机缓存：%d 张 · %.1f MB（有网时自动追新，长按「下载离线包」可强制刷新当前视野）",
+                "内置包：%s\n本机缓存：%d 张 · %.1f MB（有网时自动追新，长按下方按钮可强制刷新当前视野）",
                 meta, n, bytes / 1048576.0));
     }
 
@@ -4761,14 +4905,16 @@ public class MainActivity extends Activity {
     private int[] countMissing(int zMin, int zMax) {
         MapLayers.Sub sub = activeSub;
         int total = 0, missing = 0, subIdx = 0;
+        // 1.9.23：先取一次文件名快照再纯内存比对，避免点击下载时主线程对上万张瓦片逐个 stat/刷 mtime
+        java.util.Set<String> keys = TileCache.localKeySnapshot(this);
         for (int z = zMin; z <= zMax; z++) {
             int[] r = tileRange(z);
             for (int x = r[0]; x <= r[2]; x++) {
                 for (int y = r[1]; y <= r[3]; y++) {
                     String url = TileCache.fill(sub.url, z, x, y, sub.sub, subIdx++);
-                    boolean baseOk = TileCache.isCached(this, url);
+                    boolean baseOk = TileCache.isCachedFast(keys, url);
                     boolean labelOk = sub.labelUrl == null
-                            || TileCache.isCached(this, TileCache.fill(sub.labelUrl, z, x, y, sub.labelSub, subIdx++));
+                            || TileCache.isCachedFast(keys, TileCache.fill(sub.labelUrl, z, x, y, sub.labelSub, subIdx++));
                     total++;
                     if (!(baseOk && labelOk)) {
                         missing++;

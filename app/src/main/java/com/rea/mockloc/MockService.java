@@ -303,6 +303,7 @@ public class MockService extends Service {
         coordType = coord;
 
         if (!setupProvidersOrReport()) {
+            abandonIdleForeground();
             return false;
         }
         startLoop();
@@ -323,6 +324,7 @@ public class MockService extends Service {
                                boolean closedLoop, double splitMeters) {
         if (lats == null || lngs == null || lats.length < 2) {
             publish(MockState.idle("路线至少需要 2 个点"));
+            abandonIdleForeground();
             return false;
         }
         int n = Math.min(lats.length, lngs.length);
@@ -334,6 +336,7 @@ public class MockService extends Service {
         }
         if (total < 1) {
             publish(MockState.idle("路线太短（< 1 米），请把点拉开一些"));
+            abandonIdleForeground();
             return false;
         }
 
@@ -374,6 +377,7 @@ public class MockService extends Service {
         }
         if (!setupProvidersOrReport()) {
             routeMode = false;
+            abandonIdleForeground();
             return false;
         }
         startLoop();
@@ -381,6 +385,14 @@ public class MockService extends Service {
         showOverlay();
         publish(routeState());
         return true;
+    }
+
+    /** 1.9.23：启动校验失败（缺模拟位置权限、路线太短等）时，别把「模拟定位服务运行中」的前台通知留在通知栏 */
+    private void abandonIdleForeground() {
+        if (!running) {
+            stopForeground(true);
+            stopSelf();
+        }
     }
 
     private boolean setupProvidersOrReport() {

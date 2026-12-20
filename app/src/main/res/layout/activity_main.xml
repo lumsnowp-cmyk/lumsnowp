@@ -1287,22 +1287,9 @@
                     android:orientation="horizontal">
 
                     <Button
-                        android:id="@+id/btnMap"
-                        android:layout_width="0dp"
-                        android:layout_height="44dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/ui_bg_chip_slate"
-                        android:stateListAnimator="@null"
-                        android:text="地图页"
-                        android:textColor="#334155"
-                        android:textSize="13sp" />
-
-                    <Button
                         android:id="@+id/btnDev"
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="44dp"
-                        android:layout_marginStart="8dp"
-                        android:layout_weight="1"
                         android:background="@drawable/ui_bg_chip_slate"
                         android:stateListAnimator="@null"
                         android:text="@string/btn_dev"

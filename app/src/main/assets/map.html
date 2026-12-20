@@ -171,6 +171,9 @@
         Android.onZoom(map.getZoom().toFixed(1), map.getCenter().lat.toFixed(6));
       scheduleViewReport();
     });
+    // 1.9.23：容器尺寸变化（面板展开/收起、从系统文件选择器返回等）也会改变可见范围，
+    // 旧版只在 moveend/zoomend 回报，容易让离线覆盖统计拿旧范围，点下载时才发现还有缺瓦片。
+    map.on('resize', function () { scheduleViewReport(); });
     if (mode === 'route') { notifyRoute(); } else if (mode === 'pick' || mode === 'home') { setMarker(L.latLng(lat, lng)); }
     if (window.Android && Android.onZoom && map)
       Android.onZoom(map.getZoom().toFixed(1), map.getCenter().lat.toFixed(6));
@@ -325,6 +328,8 @@
     if (!target) return;
     map.invalidateSize();
     map.fitBounds(target.getBounds(), { paddingTopLeft: [30, 200], paddingBottomRight: [86, 390], maxZoom: 17 });
+    // 1.9.23：fitBounds 动画结束再补报一次，避免动画中途尺寸/范围未同步
+    setTimeout(function () { scheduleViewReport(); }, 700);
   }
 
   // ---------------------------------------------------------------- 路线预览（GCJ-02）
@@ -366,7 +371,10 @@
     if (!map) { return; }
     map.invalidateSize();
     setTimeout(function () { if (map) { map.invalidateSize(); } }, 80);
-    setTimeout(function () { if (map) { map.invalidateSize(); } }, 240);
+    setTimeout(function () {
+      if (map) { map.invalidateSize(); }
+      scheduleViewReport();
+    }, 300);
   }
 
   /** 服务每 0.5 s 推一次当前注入位置（GCJ-02）：蓝点 + 呼吸光环 + 「模拟」标签 */
