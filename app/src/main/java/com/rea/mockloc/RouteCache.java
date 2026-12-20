@@ -16,10 +16,16 @@ import java.util.Locale;
  *
  * 只依赖 java.io.File，便于 JVM 回归测试（不需要 Android Context）。
  * 缓存目录 files/routecache/，最多 MAX_ENTRIES 条，超出按 LRU 淘汰。
+ * 1.9.28：缓存有效期 7 天，过期按未命中处理并删除旧文件；
+ * 文件头版本号在格式或路线规划算法变更时递增，旧版本缓存自动作废重拉。
  */
 public final class RouteCache {
 
-    private static final String HEADER = "REA-ROUTE-1";
+    /** 缓存格式/算法版本：修改文件格式或路线规划算法时 +1，旧版本文件读取时直接作废 */
+    public static final int CACHE_VERSION = 2;
+    private static final String HEADER = "REA-ROUTE-" + CACHE_VERSION;
+    /** 路线缓存有效期：7 天（满 7 天即过期，下次规划自动重新请求路网） */
+    public static final long TTL_MS = 7L * 24L * 60L * 60L * 1000L;
     public static final int MAX_ENTRIES = 200;
 
     private RouteCache() {
@@ -51,13 +57,19 @@ public final class RouteCache {
 
     /** 写入一条缓存，成功返回 true */
     public static boolean put(File dir, String key, String server, int profile, double[] lats, double[] lngs) {
+        return put(dir, key, server, profile, lats, lngs, System.currentTimeMillis());
+    }
+
+    /** 带时间戳写入（包内可见，便于单测固定时间） */
+    static boolean put(File dir, String key, String server, int profile, double[] lats, double[] lngs, long now) {
         if (dir == null || key == null || lats == null || lngs == null || lats.length < 2) {
             return false;
         }
         File f = new File(dir, key + ".route");
         StringBuilder sb = new StringBuilder();
         sb.append(HEADER).append('\n').append(profile).append('\n')
-          .append(server == null ? "" : server).append('\n');
+          .append(server == null ? "" : server).append('\n')
+          .append(now).append('\n');
         int n = Math.min(lats.length, lngs.length);
         for (int i = 0; i < n; i++) {
             sb.append(String.format(Locale.US, "%.7f,%.7f\n", lats[i], lngs[i]));
@@ -74,6 +86,7 @@ public final class RouteCache {
                 f.delete();
                 tmp.renameTo(f);
             }
+            f.setLastModified(now); // lastModified 只用于 LRU 淘汰，不参与有效期判断
             enforceQuota(dir);
             return true;
         } catch (Throwable t) {
@@ -81,8 +94,18 @@ public final class RouteCache {
         }
     }
 
-    /** 读取一条缓存；损坏或不存在返回 null */
+    /** 判断 savedAt 是否已过有效期（满 TTL_MS 过期；时间戳非法或被回拨也按过期处理） */
+    static boolean isExpired(long savedAt, long now) {
+        return savedAt <= 0 || now < savedAt || now - savedAt >= TTL_MS;
+    }
+
+    /** 读取一条缓存；损坏、过期或不存在返回 null */
     public static RouteProvider.RouteResult get(File dir, String key) {
+        return get(dir, key, System.currentTimeMillis());
+    }
+
+    /** 带时间戳读取（包内可见，便于单测固定时间） */
+    static RouteProvider.RouteResult get(File dir, String key, long now) {
         if (dir == null || key == null) {
             return null;
         }
@@ -94,10 +117,21 @@ public final class RouteCache {
         try {
             r = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
             if (!HEADER.equals(r.readLine())) {
-                throw new IllegalArgumentException("bad header");
+                // 旧版本格式/算法缓存：直接清掉，让本次重新请求路网
+                r.close();
+                r = null;
+                f.delete();
+                return null;
             }
             int profile = Integer.parseInt(r.readLine().trim());
             String server = r.readLine();
+            long savedAt = Long.parseLong(r.readLine().trim());
+            if (isExpired(savedAt, now)) {
+                r.close();
+                r = null;
+                f.delete();
+                return null;
+            }
             List<Double> lats = new ArrayList<Double>();
             List<Double> lngs = new ArrayList<Double>();
             String line;
@@ -122,7 +156,7 @@ public final class RouteCache {
                 la[i] = lats.get(i);
                 ln[i] = lngs.get(i);
             }
-            f.setLastModified(System.currentTimeMillis()); // LRU：命中即刷新
+            f.setLastModified(now); // LRU：命中即刷新（不影响文件内 savedAt 的过期判断）
             RouteProvider.RouteResult result =
                     new RouteProvider.RouteResult(la, ln, "cache", null);
             return result;

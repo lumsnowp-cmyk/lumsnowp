@@ -164,7 +164,7 @@ public final class GpxRoute {
     public static String toGpx(double[] lats, double[] lngs, String name) {
         StringBuilder sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-          .append("<gpx version=\"1.1\" creator=\"REA MockLoc 1.9.27\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
+          .append("<gpx version=\"1.1\" creator=\"REA MockLoc 1.9.28\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
           .append("<trk><name>").append(escape(name == null ? "route" : name)).append("</name><trkseg>\n");
         int n = lats == null || lngs == null ? 0 : Math.min(lats.length, lngs.length);
         for (int i = 0; i < n; i++) {

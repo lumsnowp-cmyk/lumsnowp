@@ -238,3 +238,40 @@ versionCode 40 / versionName 1.9.23；签名证书 SHA-256 1ee23b9082e9f6d908291
   定位模拟器-1.9.27-APK压缩包.zip 6,217,111 B，SHA-256 5EC7B5C0026A37BAE27672FD1C7C076A21DE19B7B5A3E8AF264B7E77F3B52786（内含 APK + 更新说明）。
 - 上一版 1.9.26 回滚包仍在合集目录：定位模拟器-1.9.26.apk 6,379,064 B，SHA-256 9CAFFDDB1A7E02F4CE92F5B2A8B09E387EDB43AECFC04CB9F76A573A6346ABF6；1.9.20–1.9.27 的 APK / ZIP / 更新说明均保留，可回滚。
 - 证据截图：D:\REA\work\o1927_before.png、o1927_before_route.png、o1927_launch.png、o1927_route.png、o1927_plan.png、o1927_run_a.png、o1927_run_b.png、o1927_zoom7.png、o1927_zoom7b.png、o1927_clean_full.png、o1927_clean_zoom.png、o1927_long_run.png、o1927_long_run3.png、o1927_manual3_run.png、o1927_manual3_run2.png、o1927_manual3_zoom.png、o_afterdel.png。
+
+十二、1.9.28 路线缓存 7 天有效期 + 缓存版本 2（2026-12-20）
+
+需求：用户确定路线缓存有效期「定为七天」，并同意同时加缓存版本号。
+
+1) 改动
+- RouteCache.java：CACHE_VERSION=2（文件头 REA-ROUTE-2）；TTL_MS=7*24*60*60*1000=604,800,000 ms；文件第 4 行写入 savedAt（写入时毫秒时间戳）；get(dir,key) 默认取 System.currentTimeMillis()，包内 get(dir,key,now) / put(...,now) 供单测固定时间。
+- 过期判定：isExpired(savedAt, now) = savedAt <= 0 || now < savedAt || now - savedAt >= TTL_MS；满 7 天整过期；系统时间回拨或时间戳非法按过期处理。
+- 过期/旧版本/损坏处理：读取到旧版本头（REA-ROUTE-1）、解析失败、点数不足 2、或过期时，先关闭流再删除 .route 文件并返回 null；调用方自动重新请求高德/OSRM，成功后重新 put。lastModified 仍只用于命中刷新 LRU 与淘汰排序，不参与有效期判断，避免命中延长 TTL。
+- 版本：AndroidManifest.xml versionCode 45 / versionName 1.9.28；GpxRoute.java creator "REA MockLoc 1.9.28"。
+- 构建：dist\定位模拟器-1.9.28.apk 6,379,064 B；classes.dex SHA-256 A438D42E62867BBC768AEF7364D08836D5B7200C328775E64E2F2CDA7E83BDA6；完整性自洽检查 OK；APK SHA-256 A343F890695FFF01FCE1C0551FFDC4AD52CF558F2BFAF6F21AC98B133F4455F4；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与 1.9.20–1.9.27 一致）；aapt2 核对 versionCode=45 / versionName=1.9.28。
+
+2) RouteCache 单元测试（JVM，D:\REA\work\rc_test\com\rea\mockloc\TestRouteCache.java，配 RouteProvider.java）
+- RESULT pass=16 fail=0：TTL 常量 7 天、CACHE_VERSION=2、put 成功、1 秒后 fresh hit（坐标/点数/source=cache 正确）、TTL-1ms 命中、恰好满 7 天过期且文件被删除、isExpired 边界、命中后刷新 lastModified 不影响 savedAt 过期（先在 TTL-1ms 命中一次，再在 exactly 7 天时仍过期）、时间回拨过期、过期后重写可再次命中、旧 REA-ROUTE-1 头拒绝并删除、损坏文件拒绝并删除、未来 savedAt 过期并删除、清理后 count=0。
+
+3) Android 9 模拟器验证（AVD fl28 / API 28，已 root，1080×1920，1.9.28 覆盖安装）
+- 升级前 /data/data/com.rea.mockloc/files/routecache 有 4 条 REA-ROUTE-1 旧缓存。
+- 现有 3 点荆州城区草稿，点「开始路线模拟」：logcat D/RouteCache MISS 093d4eb99c65 profile=0 → PUT points=50，RouteQuality source=amap route=1632m straight=948m maxSnap=8m(第2点) limit=200m longTrack=false ok=true；回程 MISS 57cec8239129 → PUT points=93，RouteQuality source=amap route=3719m straight=948m maxSnap=8m(第2点) ok=true；MockService first shot 30.3415548,112.2176850。新缓存文件头 REA-ROUTE-2，第 4 行 savedAt 1797776294824 / 1797776294964。
+- 停止后再次开始同一路线：RouteCache HIT 093d4eb99c65 / 57cec8239129，RouteQuality source=cache route=1632m / 3719m ok=true，MockService first shot 30.3415543,112.2176855；确认 7 天内命中不联网。
+- 用 sed 把两条缓存第 4 行 savedAt 改成 8 天前（1797085141000，emulator date +%s=1797776341）再开始：重新 MISS → PUT points=50 / 93，RouteQuality source=amap route=1632m / 3719m ok=true，文件第 4 行 savedAt 更新为 1797776346121 / 1797776346279；确认满 7 天后自动删除并重新请求路网。
+- 把 093d...route 第 1 行改回 REA-ROUTE-1 再开始：093d 该条 MISS → PUT → source=amap 并恢复 REA-ROUTE-2（savedAt 1797776359418）；57ce... 未改继续 HIT → source=cache；确认旧版本头逐条作废且不影响新格式缓存。
+- 测试完成后已停止模拟器路线模拟。
+
+4) OPPO PHM110 真机（Android 15，serial 995a270f）
+- 覆盖安装 1.9.28 成功（dumpsys package 显示 versionCode=45 versionName=1.9.28）；启动后界面正常，原有草稿保留：模拟路线显示「已选路线 · 5 个点」「✓ 沿道路」（o1928_route.png）。
+- 未在未 root 真机上改系统时间/拆缓存文件，完整过期重拉流程在 rooted 模拟器 + 16 项 JVM 单测验证；1.9.27 真机四类路线沿路网逻辑本轮未改。
+
+5) 其他单测
+- GPX 边界单测 TestGpx2 creator 同步为 "REA MockLoc 1.9.28" 后重编运行：RESULT pass=13 fail=0。
+
+6) 产物与校验
+- 合集目录 E:\C盘搬家\用户文件夹\Desktop\定位模拟器合集\：
+  定位模拟器-1.9.28.apk 6,379,064 B，SHA-256 A343F890695FFF01FCE1C0551FFDC4AD52CF558F2BFAF6F21AC98B133F4455F4；
+  1.9.28 更新说明.txt 4,982 B，SHA-256 77A5F5BC986FCA3CF2442B476A6BBD450C4E61D9ED070B12689C3BEC5879BEC8；
+  定位模拟器-1.9.28-APK压缩包.zip 6,215,772 B，SHA-256 4B4EEB753B072AF64B1E3B557D2FBE224102C5029F03C47E8181F0AC7380D757（内含 APK + 更新说明）。
+- 上一版 1.9.27 回滚包仍在合集目录：定位模拟器-1.9.27.apk 6,379,064 B，SHA-256 5F89F84051AD7B6FF233C308FBFDC8A201BA0341F523DDD0494E51483D066F19；1.9.20–1.9.28 的 APK / ZIP / 更新说明均保留。
+- 证据：D:\REA\work\o1928_open.png、o1928_route.png、ui1928_open.xml、ui1928_route.xml、ui1928e.xml、ui1928e2.xml、e1928_afterstop.png；单测源码 D:\REA\work\rc_test\com\rea\mockloc\TestRouteCache.java。

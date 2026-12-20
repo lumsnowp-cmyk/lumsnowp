@@ -1,6 +1,18 @@
 # 定位模拟器 CHANGELOG（自研版）
 
-本文件合并 1.9.21 / 1.9.22 / 1.9.23 / 1.9.24 / 1.9.25 / 1.9.26 / 1.9.27 七个版本的更新说明、完整校验值与回滚归档信息。早期版本见 1.9.20 及以前的历史记录。
+本文件合并 1.9.21 / 1.9.22 / 1.9.23 / 1.9.24 / 1.9.25 / 1.9.26 / 1.9.27 / 1.9.28 八个版本的更新说明、完整校验值与回滚归档信息。早期版本见 1.9.20 及以前的历史记录。
+
+## 1.9.28（versionCode 45，2026-12-20）
+
+路线缓存新增 7 天有效期：过期自动重新请求路网并覆盖旧缓存；缓存格式/算法版本升到 2，旧缓存读取时自动作废。界面、路线逻辑、授权体系未改，可直接覆盖安装。
+
+- **7 天过期**：`RouteCache` 新增 `TTL_MS = 7L * 24 * 60 * 60 * 1000`，缓存文件第 4 行写入保存时间 `savedAt`；`get` 时 `now - savedAt >= TTL_MS` 判过期，关闭文件后删除该缓存并返回 null，本次自动重新请求高德/OSRM，成功后写入新 `savedAt`。`lastModified` 仍只用于 LRU 命中刷新，不参与过期判断，避免越用越不过期。
+- **时间异常保护**：`savedAt <= 0` 或系统时间回拨（`now < savedAt`）同样按过期处理；`isExpired(long savedAt, long now)` 包内可测；`put/get` 增加带 `now` 参数的包内重载供单测固定时间。
+- **缓存版本作废旧文件**：`CACHE_VERSION = 2`，文件头由 `REA-ROUTE-1` 升为 `REA-ROUTE-2`；读到旧版本头或损坏文件直接删除并返回未命中，下次规划重新联网取最新路线；设置页「清除路线缓存」按钮保留。
+- **版本与单测**：`AndroidManifest.xml` versionCode 45 / versionName 1.9.28；`GpxRoute` 导出 creator 改为 `REA MockLoc 1.9.28`。新增 `D:\REA\work\rc_test\com\rea\mockloc\TestRouteCache.java`：16 项全过（TTL 常量、未过期命中、满 7 天过期并删文件、命中刷新 lastModified 不延长 savedAt、时间回拨、旧头/损坏作废、过期后重写可命中、清理后 count=0）。GPX 边界单测同步 creator 后 13/13 通过。
+- **Android 9 模拟器验证（AVD fl28 / API 28，已 root，1.9.28 覆盖安装）**：升级前保留 4 条 `REA-ROUTE-1` 旧缓存。首次规划 3 点路线：`RouteCache MISS → PUT`（points=50 / 93），`RouteQuality source=amap route=1632m / 3719m ok=true`，新文件头 `REA-ROUTE-2`、savedAt=当前毫秒。停止再启动同一路线：`RouteCache HIT → source=cache`（1632m / 3719m）。把两条缓存 savedAt 改为 8 天前再启动：重新 `MISS → PUT → source=amap` 并写回新 savedAt。把一条缓存头改回 `REA-ROUTE-1`：该条 `MISS → PUT` 恢复 v2/source=amap，另一条未改继续 `HIT/source=cache`。测完模拟器路线已停止。
+- **OPPO PHM110 真机（Android 15）**：覆盖安装 1.9.28（vc45）成功，启动正常，原有草稿与界面保留（进入模拟路线显示「已选路线 · 5 个点」「✓ 沿道路」）；未在未 root 真机上改时间或拆缓存文件，完整过期流程以模拟器 + 单测验证。
+- **已知取舍**：只是有效期不是自动后台刷新，只有再次开始路线模拟时才检查并重新请求；旧缓存没有 savedAt，升级后对应路线第一次启动会多一次联网请求，旧文件在被再次访问、清缓存或 LRU 淘汰时删除；7 天内同一起终点仍直接命中缓存；`savedAt` 为文件内显式记录，不依赖文件 mtime。
 
 ## 1.9.27（versionCode 44，2026-12-20）
 
@@ -99,17 +111,19 @@
 | 1.9.25 | 42 | 6,379,064 | `61767D4C6069BD3C85B0239442FEAC33AC700616A9F4A10E8572963E63D2B929` | 6,214,535 | 7,197 |
 | 1.9.26 | 43 | 6,379,064 | `9CAFFDDB1A7E02F4CE92F5B2A8B09E387EDB43AECFC04CB9F76A573A6346ABF6` | 6,214,222 | 5,860 |
 | 1.9.27 | 44 | 6,379,064 | `5F89F84051AD7B6FF233C308FBFDC8A201BA0341F523DDD0494E51483D066F19` | 6,217,111 | 7,779 |
+| 1.9.28 | 45 | 6,379,064 | `A343F890695FFF01FCE1C0551FFDC4AD52CF558F2BFAF6F21AC98B133F4455F4` | 6,215,772 | 4,982 |
 
-- 签名证书 SHA-256（1.9.20–1.9.27 全部一致）：`1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64`（DN `CN=FakeLocationRebuild`）。
+- 签名证书 SHA-256（1.9.20–1.9.28 全部一致）：`1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64`（DN `CN=FakeLocationRebuild`）。
 - 1.9.23 ZIP SHA-256：`3424FAEB161482F26A0869D99F7995B41AE5BE790EB1641AA72186D5F90B0A0B`；1.9.23 更新说明 SHA-256：`C9FA37A4539F4959AE6C2E51DBF140BDFBF7FBF557FEF986E44B2A870333CA76`。
 - 1.9.24 ZIP SHA-256：`D487F0B41C0FFAFDC61A5C32735D39ECB14D14479799EBA75CFB1DFA08D213E7`；1.9.24 更新说明 SHA-256：`61B9462E9F620BB696BC065671DC8771995F28E9C8C9D0CA1F79EC4C023FB945`。
 - 1.9.25 ZIP SHA-256：`3479E68B01954F8143A2B6DA79642A18C776D3351BD4A6B4608AC76F81A4858E`；1.9.25 更新说明 SHA-256：`71F7062D2429791C72676D64DE89EFE9EF3271EAA27ECB4C4B7250EC4FFA12AF`。
 - 1.9.26 ZIP SHA-256：`A4705649D01D94A93EA977231396D9B8CC624F481B664DEE75D1738B9A8546F4`；1.9.26 更新说明 SHA-256：`DC01027230B4037BD89BF7680D90A11B56D2780DFAAD0AFF88D91CDF729201F7`。
 - 1.9.27 ZIP SHA-256：`5EC7B5C0026A37BAE27672FD1C7C076A21DE19B7B5A3E8AF264B7E77F3B52786`；1.9.27 更新说明 SHA-256：`4C7A10C59DA2B1754D4420FCA55DFEC55014C0E65CBC2D897C7331A05B3A87F3`。
-- 1.9.27 APK 内 classes.dex SHA-256：`0C02660496FB9F888EE27D4C4D20B03987DF56383C9266B8077BBCDB74535F16`；校验构建日志显示完整性自洽。
-- 归档位置：`E:\C盘搬家\用户文件夹\Desktop\定位模拟器合集\`（1.9.20–1.9.27 的 APK、ZIP、更新说明均保留；上一版 1.9.26 回滚包为 `定位模拟器-1.9.26.apk`，SHA-256 `9CAFFDDB1A7E02F4CE92F5B2A8B09E387EDB43AECFC04CB9F76A573A6346ABF6`）。
+- 1.9.28 ZIP SHA-256：`4B4EEB753B072AF64B1E3B557D2FBE224102C5029F03C47E8181F0AC7380D757`；1.9.28 更新说明 SHA-256：`77A5F5BC986FCA3CF2442B476A6BBD450C4E61D9ED070B12689C3BEC5879BEC8`。
+- 1.9.27 APK 内 classes.dex SHA-256：`0C02660496FB9F888EE27D4C4D20B03987DF56383C9266B8077BBCDB74535F16`；1.9.28 APK 内 classes.dex SHA-256：`A438D42E62867BBC768AEF7364D08836D5B7200C328775E64E2F2CDA7E83BDA6`；校验构建日志均显示完整性自洽。
+- 归档位置：`E:\C盘搬家\用户文件夹\Desktop\定位模拟器合集\`（1.9.20–1.9.28 的 APK、ZIP、更新说明均保留；上一版 1.9.27 回滚包为 `定位模拟器-1.9.27.apk`，SHA-256 `5F89F84051AD7B6FF233C308FBFDC8A201BA0341F523DDD0494E51483D066F19`）。
 - 注意：工程 `dist\定位模拟器-1.9.21.apk` 曾遗留另一份 6,374,968 字节的未归档构建（SHA-256 `8D3E4D9B...`）；回滚请以上表合集目录里的 1.9.21 规范包（`F458E421...`）为准。
-- GitHub Release 按用户要求只保留最新版（v1.9.27）；历史回滚包（含 1.9.25、1.9.26）在本地合集目录，不随 GitHub 删除。
+- GitHub Release 按用户要求只保留最新版（v1.9.28）；历史回滚包（含 1.9.25–1.9.27）在本地合集目录，不随 GitHub 删除。
 
 ## 回滚说明
 
