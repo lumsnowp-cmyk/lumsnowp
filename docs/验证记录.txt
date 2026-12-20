@@ -92,3 +92,42 @@ versionCode 40 / versionName 1.9.23；签名证书 SHA-256 1ee23b9082e9f6d908291
 - 重写「1.9.23 更新说明.txt」：补 GPX 5000 点边界与单测、跨版本升级/API28 SAF/撤通知验证、离线覆盖口径、乡村吸附 RouteQuality 准确措辞、长轨迹/8 点优先级、未覆盖回归说明；重打包 定位模拟器-1.9.23-APK压缩包.zip（APK 不变，SHA 6A6C…E5F4；新 ZIP 6,212,979 B，SHA-256 3424FAEB161482F26A0869D99F7995B41AE5BE790EB1641AA72186D5F90B0A0B）。
 - README（GitHub 简版）与 docs/验证记录.txt 同步修订；Release v1.9.23 body 更新为修订后的说明（APK 资产不变）。
 - 两家路网失败的用户侧文案：代码 MainActivity.planRoadRoute 在 fLat==null 时 setPreview/applyRoute 直线并 setStatus("沿道路规划失败（高德 / OSRM 均失败：" + fErr + "），已按直线连点")，经 flashStatus（胶囊 3 秒）+ showHint（底部轻提示 2.2 秒）呈现；离线代理/iptables 实测因模拟器环境干扰未稳定捕获瞬时文案，保留为代码级核对，未列为实机复现证据。
+
+八、1.9.24 手动加点不限数量、去掉拖动改为撤销（2026-12-20）
+
+需求：用户确认手动加点 8 个上限的来源后，要求手动加点不限数量、去掉加点后可拖动圆点、误点统一用「撤销」回退。
+
+1) 改动
+- MainActivity.java：新增 routeFromFile（仅 GPX/KML 导入为真，清空/撤销至 0/载入收藏/恢复旧手动草稿为假）；addCenterPointToRoute 删除 8 点拦截；删除 onRouteFull JS 桥；doStartRoute 仅在 routeFromFile && routePoints.size() > 8 时走「长轨迹原样模拟、不重新规划」，手动 >8 点仍按「沿道路/直线连点」规划；refreshRouteChips 的 longTrack 判定与「只显示起/终」特例加 routeFromFile 条件，手动 >8 点前 6 点 + 「共 N 点」横向滚动。
+- 草稿格式：saveRouteDraft 写「gcj|wgs[;file];lat,lng;…」，导入轨迹带 file 标记；loadRouteDraftPoints 识别可选 file 标记并去掉旧 5000 点恢复截断。旧版 1.9.23 及更早草稿无 file 标记，但旧手动上限 8，故无标记且 >8 点自动判为导入轨迹（兼容 1.9.23 的 5000 点旧草稿），2–8 点旧草稿仍按手动路线。
+- map.html：addRoutePoint 删除 pts.length >= 8 与 onRouteFull 回调；redrawRoute 的编号圆点全部 interactive:false，删除 draggable/dragend；>200 点只画起/终防卡顿（点数据仍全保留）。
+- GpxRoute.java：导出 creator 改为 "REA MockLoc 1.9.24"；AndroidManifest.xml：versionCode 41 / versionName 1.9.24。
+- 测试同步：D:\REA\work\gpx_test\TestGpx2.java 的 creator 断言改为 1.9.24，重编 GpxRoute + TestGpx2 后 13/13 通过。
+
+2) 构建
+- build-apk.ps1 构建成功，dist\定位模拟器-1.9.24.apk 6,374,968 字节，完整性自洽检查 OK；apksigner 签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与 1.9.20–1.9.23 一致）；aapt2 核对 versionCode=41 / versionName=1.9.24 / minSdk 21 / targetSdk 33。
+- 终版 APK SHA-256：763528A9735A048684A94F2FB4071D2BB8DE9B28689B04B1CE9183F5FCEE083B；classes.dex SHA-256：0B8AF8B1211B2DA452C48E9B4448CB36C0FEAB11C8B7008B496EA3E04DFAD92E。
+
+3) Android 9 模拟器验证（AVD fl28 / API 28，adb serial emulator-5558，root，1080x1920）
+- 覆盖安装 1.9.23→1.9.24 后直接进主界面（临时测试授权保留）；切「模拟路线」旧 3 点草稿恢复为「已选路线 · 3 个点」，副标题「直线连点 · 不规划道路」，未被误判成长轨迹。（v1924_open.png、v1924_route3.png）
+- 在地图空白处依次点 7 下，总点数到 10，顶部胶囊「已添加途经点 10 · 共 10 个点」，地图显示 1~10 编号圆点；草稿 files/route_draft.txt 为 gcj; 无 file 标记 10 点。（v1924_manual10.png）
+- 从编号 4 圆点屏幕坐标 (686,596) 滑到 (820,470) 600ms，草稿字符串前后完全一致（afterDragSame=True），只发生地图平移；证明圆点不可拖、滑动不改坐标。
+- 点「＋ 加点」(162,1296) 草稿变 11 点；点「撤销」(642,1400) 后草稿与加点前逐字节一致（afterUndoSameAsBefore=True，10 点）。（v1924_add_plus.png、v1924_undo.png）
+- 切「沿道路」chip 后点主按钮开始，等待 9 秒，界面进入运行中（剩余 11.2 km），logcat RouteQuality 两条：source=amap route=5622m straight=1917m maxSnap=156m(第6点) ok=true 与 (第5点) ok=true，证明手动 10 点仍真实走高德路径规划，没被当成导入长轨迹跳过。（v1924_snap10.png、v1924_road10_run.png）
+- 停止、强杀后重启：10 点手动草稿保留，切路线显示「已选路线 · 10 个点」「直线连点 · 不规划道路」，仍为手动路线。（v1924_reopen10_b.png）
+- 导入 10 点测试 GPX（/sdcard/Download/test10.gpx）：提示「已导入 10 个轨迹点（WGS84）」，副标题「长轨迹原样模拟 · 不重新规划道路」，chips 为起/终 + 轨迹原样；草稿写入 wgs;file;…（10 点）；强杀重开后仍保持长轨迹原样模式。（v1924_import10.png、v1924_import10_reopen.png）
+- 兼容性修正与复验：初版完成后发现 1.9.23 导入轨迹草稿无 file 标记，升级后会被误判成手动路线；补丁「无 file 且点数 >8 → 仍判为导入轨迹」并重编安装。root 写入无 file 标记的 10 点旧格式草稿并强杀重开，界面显示「长轨迹原样模拟 · 不重新规划道路」「轨迹原样」，确认修复。（v1924_legacy10.png）
+- 说明：模拟器上由旧 3 点草稿加点后坐标以 GCJ 布局显示、草稿前缀从 wgs 变为 gcj，属主屏地图坐标系换算，正常。
+
+4) OPPO 真机验证（PHM110 / Android 15，adb serial 995a270f）
+- 1.9.23（vc40）覆盖安装 1.9.24（vc41）成功，免重新激活，收藏角标 3 保留；启动定位卡为原选点（高阳镇·南海加油站 30.745084,112.458973）；切模拟路线旧 2 点草稿（30.746,112.459 → 30.745,112.456）与「沿道路」选择保留。（oppo_1924_open.png、oppo_1924_route.png）
+- 地图连续点选后手动总点数到 9（超越旧 8 点上限），顶部胶囊「已选路线 · 9 个点」，副标题「去程/回程分别沿道路规划 · 不逆行」，chip「✓ 沿道路」，编号圆点正常显示。（oppo_1924_manual11.png 实际为 9 点截图）
+- 备注：真机上原计划连点 9 下，其中 2 下落在圆点/控件上未新增，最终 2+7=9 点，已足以证明突破旧 8 点上限。
+
+5) 产物与校验
+- 合集目录 E:\C盘搬家\用户文件夹\Desktop\定位模拟器合集\：
+  定位模拟器-1.9.24.apk 6,374,968 B，SHA-256 763528A9735A048684A94F2FB4071D2BB8DE9B28689B04B1CE9183F5FCEE083B；
+  1.9.24 更新说明.txt 5,709 B，SHA-256 61B9462E9F620BB696BC065671DC8771995F28E9C8C9D0CA1F79EC4C023FB945；
+  定位模拟器-1.9.24-APK压缩包.zip 6,211,940 B，SHA-256 D487F0B41C0FFAFDC61A5C32735D39ECB14D14479799EBA75CFB1DFA08D213E7（内含 APK + 更新说明）。
+- 终版 APK 同时用于模拟器与 OPPO 真机验证；重编后终版 SHA 7635…083B 为唯一交付包。
+- 证据截图/文件：D:\REA\work\v1924_*.png、oppo_1924_*.png、ui_import.xml、ui_oppo1924.xml、test10.gpx；测试 GPX 仍在模拟器 /sdcard/Download/test10.gpx。

@@ -128,6 +128,8 @@ public class MainActivity extends Activity {
     private final List<double[]> routePoints = new ArrayList<double[]>();
     /** routePoints 是否为 GCJ-02（高德图层选的）；false = WGS84（全球图层选的） */
     private boolean routeGcj = true;
+    /** 1.9.24：当前路线是否来自 GPX/KML 导入（长轨迹 >8 点时按原轨迹模拟，不走路网规划） */
+    private boolean routeFromFile = false;
     private boolean pendingRouteStart = false;
     /** OSRM 规划进行中：期间服务尚未 running，轮询不能提前解绑 */
     private boolean routePlanning = false;
@@ -1170,6 +1172,7 @@ public class MainActivity extends Activity {
             return;
         }
         routePoints.clear();
+        routeFromFile = false;
         String[] pts = p[6].split(";");
         for (String s : pts) {
             String[] ll = s.split(",");
@@ -1467,8 +1470,8 @@ public class MainActivity extends Activity {
         String modeName = ROUTE_MODE_NAMES[Math.max(0, Math.min(ROUTE_MODE_NAMES.length - 1, mode))];
         if (cbSnapRoad != null && cbSnapRoad.isChecked()) {
             // 1.9.22：GPX/KML 长轨迹本身就是轨迹，不拿去逐点请求路网规划（上千个点会把请求撑爆）；
-            // 直接按原轨迹点模拟，界面上的连点方式也显示为「轨迹原样」。
-            if (routePoints.size() > 8) {
+            // 1.9.24：只有导入文件的长轨迹才跳过路网规划，手动加超过 8 个点仍按所选方式规划。
+            if (routeFromFile && routePoints.size() > 8) {
                 double[][] wgsT = routePointsWgs84();
                 setPreview(wgsT[0], wgsT[1], modeName + "·原轨迹");
                 applyRoute(wgsT[0], wgsT[1], modeName + "·长轨迹", false, 0);
@@ -1598,9 +1601,12 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------- 1.9.20 主屏地图路线编辑
 
-    /** 途经点草稿：格式 gcj|lat,lng;lat,lng;...（1.9.22：长轨迹上限 5000 点，存文件不再限 8 个点） */
+    /** 途经点草稿：格式 gcj[;file];lat,lng;lat,lng;...（1.9.22 改存文件；1.9.24 旧草稿兼容，file 标记仅导入长轨迹带） */
     private void saveRouteDraft() {
         StringBuilder sb = new StringBuilder(routeGcj ? "gcj" : "wgs");
+        if (routeFromFile) {
+            sb.append(";file");
+        }
         for (int i = 0; i < routePoints.size(); i++) {
             double[] p = routePoints.get(i);
             sb.append(';').append(String.format(java.util.Locale.US, "%.6f,%.6f", p[0], p[1]));
@@ -1610,6 +1616,7 @@ public class MainActivity extends Activity {
 
     /** 启动时恢复上回的途经点草稿（只恢复点，不恢复规划结果） */
     private void loadRouteDraftPoints() {
+        routeFromFile = false;
         try {
             String s = Prefs.loadRouteDraft(this);
             if (TextUtils.isEmpty(s)) {
@@ -1617,8 +1624,15 @@ public class MainActivity extends Activity {
             }
             String[] parts = s.split(";");
             routeGcj = !"wgs".equals(parts[0]);
+            int start = 1;
+            boolean explicitFile = false;
+            if (parts.length > 1 && "file".equalsIgnoreCase(parts[1].trim())) {
+                routeFromFile = true;
+                explicitFile = true;
+                start = 2;
+            }
             routePoints.clear();
-            for (int i = 1; i < parts.length && routePoints.size() < 5000; i++) {
+            for (int i = start; i < parts.length; i++) {
                 String[] xy = parts[i].split(",");
                 if (xy.length < 2) {
                     continue;
@@ -1631,9 +1645,14 @@ public class MainActivity extends Activity {
             }
             if (routePoints.size() < 2) {
                 routePoints.clear();
+                routeFromFile = false;
+            } else if (!explicitFile && routePoints.size() > 8) {
+                // 1.9.23 及更早的草稿不存 file 标记；那时手动加点最多 8 个，超过 8 点只可能是导入的轨迹
+                routeFromFile = true;
             }
         } catch (Throwable t) {
             routePoints.clear();
+            routeFromFile = false;
         }
     }
 
@@ -1695,16 +1714,10 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    /** 「＋ 加点」：把地图当前中心加为途经点 */
+    /** 「＋ 加点」：把地图当前中心加为途经点（1.9.24 起不限数量，误点用撤销） */
     private void addCenterPointToRoute() {
         if (lastRunning && runModeRoute) {
             setStatus("路线模拟运行中，先停止再改途经点");
-            return;
-        }
-        if (routePoints.size() >= 8) {
-            setStatus(routePoints.size() > 8
-                    ? "已导入长轨迹（" + routePoints.size() + " 点）· 手动加点上限 8 个，可「清空」后自己点"
-                    : "最多 8 个途经点 · 可先点「撤销」或「清空」");
             return;
         }
         if (!mapReady || webMap == null) {
@@ -1714,7 +1727,7 @@ public class MainActivity extends Activity {
         webMap.loadUrl("javascript:addCenterRoutePoint()");
     }
 
-    /** 地图回传途经点（点地图加 / 拖圆点 / 撤销 / 清空），坐标为当前图层显示坐标 */
+    /** 地图回传途经点（点地图加 / 撤销 / 清空），坐标为当前图层显示坐标；1.9.24 起圆点不可拖 */
     private void handleMainMapRoute(String json) {
         try {
             if (!mapReady) {
@@ -1745,6 +1758,9 @@ public class MainActivity extends Activity {
             routePoints.clear();
             routePoints.addAll(np);
             routeGcj = mapGcj;
+            if (np.size() == 0) {
+                routeFromFile = false;
+            }
             invalidatePreview();
             saveRouteDraft();
             updateRouteInfo();
@@ -1782,6 +1798,9 @@ public class MainActivity extends Activity {
         }
         if (!mapReady || webMap == null) {
             routePoints.remove(routePoints.size() - 1);
+            if (routePoints.isEmpty()) {
+                routeFromFile = false;
+            }
             invalidatePreview();
             saveRouteDraft();
             updateRouteInfo();
@@ -1790,6 +1809,9 @@ public class MainActivity extends Activity {
         if (previewLats != null) {
             // 已规划状态下：先移除 Java 侧最后一点，再让地图把草稿重新画出来
             routePoints.remove(routePoints.size() - 1);
+            if (routePoints.isEmpty()) {
+                routeFromFile = false;
+            }
             invalidatePreview();
             saveRouteDraft();
             updateRouteInfo();
@@ -1812,6 +1834,7 @@ public class MainActivity extends Activity {
             return;
         }
         routePoints.clear();
+        routeFromFile = false;
         invalidatePreview();
         saveRouteDraft();
         updateRouteInfo();
@@ -2738,8 +2761,9 @@ public class MainActivity extends Activity {
                 routePoints.add(new double[]{p.lat, p.lng});
             }
             routeGcj = false; // GPX/KML 按 WGS84 处理
+            routeFromFile = true;
             invalidatePreview();
-            saveRouteDraft(); // 1.9.22：GPX/KML 长轨迹也存草稿（写文件，最多 5000 点）
+            saveRouteDraft(); // 1.9.22：GPX/KML 长轨迹也存草稿（写文件，最多 5000 点；1.9.24 加 file 标记）
             updateRouteInfo();
             closeSheet();
             setSegment(SEG_ROUTE);
@@ -3868,8 +3892,9 @@ public class MainActivity extends Activity {
                 }
             });
             nodes.addView(c);
-        } else if (n > 8) {
+        } else if (routeFromFile && n > 8) {
             // 1.9.22：GPX/KML 长轨迹不逐个列前 6 个点（它们几乎重合），只给起、终和总点数
+            // 1.9.24：手动加超过 8 个点仍可逐个滚动查看前 6 个 + 总点数
             double[] p0 = routePoints.get(0), p1 = routePoints.get(n - 1);
             nodes.addView(makeChip("起 " + String.format(java.util.Locale.US, "%.3f,%.3f", p0[0], p0[1]),
                     R.drawable.ui_bg_chip_blue, 0xFF1D4ED8));
@@ -3886,7 +3911,7 @@ public class MainActivity extends Activity {
                 int bg = i == 0 ? R.drawable.ui_bg_chip_blue
                         : (i == n - 1 ? R.drawable.ui_bg_chip_green : R.drawable.ui_bg_chip_slate);
                 int col = i == 0 ? 0xFF1D4ED8 : (i == n - 1 ? 0xFF059669 : 0xFF475569);
-                // 1.9.20：节点 chip 只做展示（点屏幕上的圆点可拖动，撤销/清空用下面的按钮）
+                // 1.9.20：节点 chip 只做展示（1.9.24 起圆点不可拖，误点用「撤销」，重来用「清空」）
                 nodes.addView(makeChip(txt, bg, col));
             }
             if (n > show) {
@@ -3901,7 +3926,7 @@ public class MainActivity extends Activity {
         }
         chipRouteMode.setText(ROUTE_MODE_NAMES[Math.max(0, Math.min(2, mode))] + " · " + speed + " km/h");
 
-        boolean longTrack = n > 8;
+        boolean longTrack = routeFromFile && n > 8;
         boolean snap = cbSnapRoad != null && cbSnapRoad.isChecked() && !longTrack;
         chipRouteSnap.setText(longTrack ? "轨迹原样" : (snap ? "✓ 沿道路" : "直线连点"));
         chipRouteSnap.setBackgroundResource(snap ? R.drawable.ui_bg_chip_blue : R.drawable.ui_bg_chip_slate);
@@ -5103,26 +5128,13 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** 1.9.20：主屏「模拟路线」段——点地图加途经点 / 拖圆点 / 撤销 / 清空 后回传（当前图层显示坐标） */
+        /** 1.9.20：主屏「模拟路线」段——点地图加途经点 / 撤销 / 清空 后回传（当前图层显示坐标；1.9.24 起圆点不可拖） */
         @JavascriptInterface
         public void onRoute(final String json) {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
                     handleMainMapRoute(json);
-                }
-            });
-        }
-
-        /** 1.9.20：主屏途经点已满 8 个 */
-        @JavascriptInterface
-        public void onRouteFull() {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    setStatus(routePoints.size() > 8
-                            ? "已导入长轨迹（" + routePoints.size() + " 点）· 手动加点上限 8 个，可「清空」后自己点"
-                            : "最多 8 个途经点 · 可先点「撤销」或「清空」");
                 }
             });
         }

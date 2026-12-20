@@ -231,11 +231,7 @@
 
   // ---------------------------------------------------------------- 路线途经点
   function addRoutePoint(latlng) {
-    // 主屏最多 8 个途经点（卡片 chips ①~⑧）；「＋ 加点」按钮超出上限时由 Java 侧提示
-    if (mode === 'home' && pts.length >= 8) {
-      if (window.Android && Android.onRouteFull) Android.onRouteFull();
-      return;
-    }
+    // 1.9.24：手动加点不限数量；误点统一用「撤销」回退（不再限制 8 个）
     if (mode === 'home') clearPreviewPath();
     pts.push({ lat: latlng.lat, lng: latlng.lng });
     redrawRoute();
@@ -243,7 +239,7 @@
     notifyRoute();
   }
 
-  /** 1.9.20：主屏「＋ 加点」——把地图当前中心加为途经点（先拖动地图对准位置再点） */
+  /** 1.9.20：主屏「＋ 加点」——把地图当前中心加为途经点（先拖动地图对准位置再点；1.9.24 起不限数量） */
   function addCenterRoutePoint() {
     if (!map) return;
     addRoutePoint(map.getCenter());
@@ -270,9 +266,8 @@
     if (line) { map.removeLayer(line); line = null; }
     if (pts.length) {
       line = L.polyline(pts.map(function (p) { return [p.lat, p.lng]; }), { color: '#2563EB', weight: 5, opacity: 0.9 }).addTo(map);
-      // 1.9.22：GPX/KML 导入的长轨迹（>8 点）只画折线 + 起/终两个不可拖动标记。
-      // 原来每个点都建一个可拖动编号圆点，几千个 DOM marker 会把 WebView 卡死，也没法逐个拖。
-      if (pts.length > 8) {
+      // 1.9.24：手动加点不限数量、编号圆点一律不可拖动（误点用「撤销」），也不拦截地图点击；点数太多时只画起/终避免 WebView 卡顿
+      if (pts.length > 200) {
         var p0 = pts[0], p1 = pts[pts.length - 1];
         routeMarkers.push(L.marker([p0.lat, p0.lng], {
           icon: L.divIcon({ className: 'num-icon', html: '<div class="num">起</div>', iconSize: [28, 28], iconAnchor: [14, 14] }),
@@ -288,14 +283,8 @@
         var last = (j === pts.length - 1 && pts.length > 1);
         var mk = L.marker([pts[j].lat, pts[j].lng], {
           icon: L.divIcon({ className: 'num-icon', html: '<div class="num' + (last ? ' end' : '') + '">' + (j + 1) + '</div>', iconSize: [28, 28], iconAnchor: [14, 14] }),
-          draggable: true
+          interactive: false
         });
-        (function (idx) {
-          mk.on('dragend', function () {
-            if (mode === 'home') clearPreviewPath();
-            var ll = mk.getLatLng(); pts[idx] = { lat: ll.lat, lng: ll.lng }; redrawRoute(); notifyRoute();
-          });
-        })(j);
         mk.addTo(map);
         routeMarkers.push(mk);
       }
