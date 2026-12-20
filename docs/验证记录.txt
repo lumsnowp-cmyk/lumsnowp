@@ -173,3 +173,32 @@ versionCode 40 / versionName 1.9.23；签名证书 SHA-256 1ee23b9082e9f6d908291
   定位模拟器-1.9.25-APK压缩包.zip 6,214,535 B，SHA-256 3479E68B01954F8143A2B6DA79642A18C776D3351BD4A6B4608AC76F81A4858E（内含 APK + 更新说明）。
 - 1.9.20–1.9.24 的 APK / ZIP / 更新说明继续保留在合集目录，可回滚。
 - 证据截图：D:\REA\work\v1925_route_before.png、v1925_run_short.png、v1925_running_dbltap2.png、v1925_tapcheck.png、v1925_stopped_dbltap.png、v1925_urban_run.png、v1925_final_follow.png、v1925_follow_later.png、v1925_running_fitall.png、v1925_stopped.png、v1925_after_rapid.png、v1925_two_added.png；瓦片核对 D:\REA\work\tiles_route_overlay.png 等。
+十、1.9.26 恢复全程路线视角 + 旧手动草稿误判修复（2026-12-20）
+
+需求/反馈：用户实测 1.9.25 后提出「模拟行驶还是改成以前按照道路行走，但是界面按照现在的」。排查时发现一个会让手动多点路线看起来「不按道路走」的隐性 bug，一并修复。
+
+1) 改动
+- map.html：按用户要求恢复以前全程路线视角——删除 1.9.25 的 justStartedRoute / centerOnRouteDot 自动 16 级缩放与边缘平移跟随；setRouteRunning 只清 pendingAdds；setCurrent 不再改地图视角；fitRoute 去掉运行中拦截与 force 参数；setPreviewPath 恢复始终 fitBounds（仍用动态留白、animate:false）。保留 1.9.25 的 routeRunning 运行中禁点地图加点、单击延迟 320ms + 双击取消、动态 setFitPadding / fitPadOptions。界面版式、卡片、胶囊、按钮未改。
+- MainActivity.java：草稿格式增加显式标记，手动路线写 gcj/wgs;m;…，导入轨迹写 gcj/wgs;file;…；loadRouteDraftPoints 识别 m/manual 与 file，无标记旧草稿 9–200 点改按手动路线恢复（routeFromFile=false，会正常沿道路规划），>200 点仍按导入长轨迹恢复，并回写规范标记；新增 route_snap_v1926 默认 1（升级后即使旧 v1925/v1921=0 也默认「✓ 沿道路」），cbSnapRoad 切换即写 v1926/v1925/v1921，saveRouteUiPrefs 三个 key 同步写；openPreview 的 fitRoute(true) 改回 fitRoute()。
+- 版本：AndroidManifest.xml versionCode 43 / versionName 1.9.26；GpxRoute.java creator "REA MockLoc 1.9.26"。
+- 构建：dist\定位模拟器-1.9.26.apk 6,379,064 B；classes.dex SHA-256 2B0D1FC40D2EDAA475361E956FC78549D97D8FE82E97122C63DBE7E31517077A；完整性自洽检查 OK；APK SHA-256 9CAFFDDB1A7E02F4CE92F5B2A8B09E387EDB43AECFC04CB9F76A573A6346ABF6；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与 1.9.20–1.9.25 一致）；aapt2 核对 versionCode=43 / versionName=1.9.26。
+
+2) Android 9 模拟器验证（AVD fl28 / API 28，adb serial emulator-5558，root，1080×1920）
+- 1.9.25 → 1.9.26 覆盖安装：原 10 点无标记旧草稿 gcj;30.339015,112.223420;…（10 点）仍在；启动加载后自动改写为 gcj;m;30.339015,112.223420;…，切「模拟路线」显示「已选路线 · 10 个点」「✓ 沿道路」，不再显示「长轨迹 / 轨迹原样」（v1926_route.png）。
+- 点「开始路线模拟」：高德真实道路规划，蓝色折线在荆州古城 / 万达周边贴道路弯折，状态「运行中 · 0% · 剩余 31.5 km」；地图保持整条路线视野，无自动放大跟随（v1926_run1.png）。
+- 运行约 5 秒后：进度 0%→1%、剩余 31.3 km，模拟蓝点沿蓝线前移，地图缩放/中心不变（v1926_run2.png）；停止后草稿保持 gcj;m;…。
+- 旧偏好 route_snap_v1921=0、route_snap_v1925=0 且无 route_snap_v1926 时启动：2 点手动草稿 gcj;m;…，界面「已选路线 · 2 个点」「✓ 沿道路」（v1926_default2.png）；说明 v1926 默认 1 生效。
+- 显式 gcj;file;30.339015,112.223420;…（10 点）启动：显示「长轨迹原样模拟 · 不重新规划道路」「轨迹原样」（v1926_file10.png），与手动草稿正确分流。
+- 停止后在主屏地图 (700,600) 单击加 1 点：草稿立即写为 gcj;m;30.339015,112.223420;30.342500,112.220800;30.342547,112.225857（3 点），手动标记正确落盘。
+- 备注：未连接 OPPO 真机，仅 Android 9 模拟器复验。
+
+3) GPX 边界单测
+- D:\REA\work\gpx_test\TestGpx2.java 的 creator 断言同步为 "REA MockLoc 1.9.26"，用当前 GpxRoute.java 重编运行：RESULT pass=13 fail=0（含 5000/5001 截断、KML、8MB、toGpx 转义等）。
+
+4) 产物与校验
+- 合集目录 E:\C盘搬家\用户文件夹\Desktop\定位模拟器合集\：
+  定位模拟器-1.9.26.apk 6,379,064 B，SHA-256 9CAFFDDB1A7E02F4CE92F5B2A8B09E387EDB43AECFC04CB9F76A573A6346ABF6；
+  1.9.26 更新说明.txt 5,860 B，SHA-256 DC01027230B4037BD89BF7680D90A11B56D2780DFAAD0AFF88D91CDF729201F7；
+  定位模拟器-1.9.26-APK压缩包.zip 6,214,222 B，SHA-256 A4705649D01D94A93EA977231396D9B8CC624F481B664DEE75D1738B9A8546F4（内含 APK + 更新说明）。
+- 1.9.20–1.9.25 的 APK / ZIP / 更新说明继续保留在合集目录，可回滚。
+- 证据截图：D:\REA\work\v1926_route.png、v1926_run1.png、v1926_run2.png、v1926_default2.png、v1926_file10.png。

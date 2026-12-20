@@ -419,9 +419,8 @@ public class MainActivity extends Activity {
         } else {
             etSpeed.setText(ROUTE_SPEED_DEFAULTS[Math.max(0, Math.min(ROUTE_SPEED_DEFAULTS.length - 1, savedRouteMode))]);
         }
-        // 1.9.25：新安装默认勾选「沿道路」（旧 key 默认 0，导致用户点了路线直接走直线连点，以为软件不按城市道路走）；
-        // 用新 key 让 1.9.24 及以前一直用默认值的用户升级后也自动切到沿道路；之后手动切换立即保存。
-        cbSnapRoad.setChecked(Prefs.getInt(this, "route_snap_v1925", 1) == 1);
+        // 1.9.26：用户要求模拟行驶回到「沿道路行走」；新 key 默认 1，覆盖升级后一次归位到沿道路（仍可手动切直线连点并记忆）
+        cbSnapRoad.setChecked(Prefs.getInt(this, "route_snap_v1926", 1) == 1);
         // 1.9.9：折返次数仅在「往返」模式显示
         spRouteLoop.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -439,6 +438,7 @@ public class MainActivity extends Activity {
             @Override
             public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
                 // 1.9.25：切换「沿道路 / 直线连点」立即落盘（以前只在 onPause 才存，强杀/崩溃会回到旧状态）
+                Prefs.saveInt(MainActivity.this, "route_snap_v1926", isChecked ? 1 : 0);
                 Prefs.saveInt(MainActivity.this, "route_snap_v1925", isChecked ? 1 : 0);
                 Prefs.saveInt(MainActivity.this, "route_snap_v1921", isChecked ? 1 : 0);
                 updateLoopUi(spRouteLoop.getSelectedItemPosition());
@@ -874,6 +874,7 @@ public class MainActivity extends Activity {
             Prefs.saveInt(this, "route_loop_v1921", spRouteLoop.getSelectedItemPosition());
             Prefs.saveInt(this, "route_snap_v1921", cbSnapRoad.isChecked() ? 1 : 0);
             Prefs.saveInt(this, "route_snap_v1925", cbSnapRoad.isChecked() ? 1 : 0);
+            Prefs.saveInt(this, "route_snap_v1926", cbSnapRoad.isChecked() ? 1 : 0);
             String v = etSpeed.getText() == null ? "" : etSpeed.getText().toString().trim();
             if (v.length() > 0) {
                 Prefs.saveString(this, "route_speed_v1921", v);
@@ -1652,17 +1653,19 @@ public class MainActivity extends Activity {
             setSegment(SEG_ROUTE);
         }
         if (mapReady && webMap != null) {
-            webMap.loadUrl("javascript:fitRoute(true)");
+            webMap.loadUrl("javascript:fitRoute()");
         }
     }
 
     // ------------------------------------------------------------- 1.9.20 主屏地图路线编辑
 
-    /** 途经点草稿：格式 gcj[;file];lat,lng;lat,lng;...（1.9.22 改存文件；1.9.24 旧草稿兼容，file 标记仅导入长轨迹带） */
+    /** 途经点草稿：格式 gcj|wgs[;m|file];lat,lng;...（1.9.22 改存文件；1.9.24 旧草稿兼容；1.9.26 手动路线显式写 m 标记） */
     private void saveRouteDraft() {
         StringBuilder sb = new StringBuilder(routeGcj ? "gcj" : "wgs");
         if (routeFromFile) {
             sb.append(";file");
+        } else if (!routePoints.isEmpty()) {
+            sb.append(";m");
         }
         for (int i = 0; i < routePoints.size(); i++) {
             double[] p = routePoints.get(i);
@@ -1683,10 +1686,18 @@ public class MainActivity extends Activity {
             routeGcj = !"wgs".equals(parts[0]);
             int start = 1;
             boolean explicitFile = false;
-            if (parts.length > 1 && "file".equalsIgnoreCase(parts[1].trim())) {
-                routeFromFile = true;
-                explicitFile = true;
-                start = 2;
+            boolean explicitManual = false;
+            if (parts.length > 1) {
+                String tag = parts[1].trim();
+                if ("file".equalsIgnoreCase(tag)) {
+                    routeFromFile = true;
+                    explicitFile = true;
+                    start = 2;
+                } else if ("m".equalsIgnoreCase(tag) || "manual".equalsIgnoreCase(tag)) {
+                    routeFromFile = false;
+                    explicitManual = true;
+                    start = 2;
+                }
             }
             routePoints.clear();
             for (int i = start; i < parts.length; i++) {
@@ -1703,9 +1714,12 @@ public class MainActivity extends Activity {
             if (routePoints.size() < 2) {
                 routePoints.clear();
                 routeFromFile = false;
-            } else if (!explicitFile && routePoints.size() > 8) {
-                // 1.9.23 及更早的草稿不存 file 标记；那时手动加点最多 8 个，超过 8 点只可能是导入的轨迹
-                routeFromFile = true;
+            } else if (!explicitFile && !explicitManual) {
+                // 1.9.26：无标记旧草稿兼容。1.9.22/1.9.23 的导入轨迹没有 file 标记，但 1.9.24/1.9.25 允许手动加超过 8 个点，
+                // 也写无标记草稿；以前把 9–200 点一律判成长轨迹原样模拟，导致手动多点重开后不再按道路规划。
+                // 现在 ≤200 点按手动路线恢复（沿道路重新规划），超过 200 点才按导入长轨迹原样恢复，并顺手补写规范标记。
+                routeFromFile = routePoints.size() > 200;
+                saveRouteDraft();
             }
         } catch (Throwable t) {
             routePoints.clear();
