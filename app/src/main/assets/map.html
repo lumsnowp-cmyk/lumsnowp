@@ -98,6 +98,59 @@
   var map = null, marker = null, baseLayer = null, labelLayer = null;
   var mode = 'pick';            // 'pick' 单点选址 | 'route' 路线途经点 | 'preview' 路线预览 | 'home' 主屏全屏地图
   var homeRoute = false;        // 主屏（home）当前处于「模拟路线」段：点地图 = 加途经点
+  // 1.9.25：路线模拟运行中禁止点地图加点（否则双击想放大也会误加两个点并清掉预览线）；
+  // 非运行时的单击加点延迟 320ms 生效，双击缩放时取消加点。
+  var routeRunning = false, pendingAdds = [], justStartedRoute = false;
+  // 1.9.25：fitBounds 的留白单位是 CSS px（≈dp），原先写死 200/390 在 360×640dp 手机上只剩 50dp 可视高度，
+  // 整条路线被缩到 13 级，粗蓝线看着像横穿街区。改由 Java 按顶部三件套 / 底部卡片实际位置动态下发。
+  var FIT_PAD = { top: 170, right: 66, bottom: 330, left: 14 };
+  function setRouteRunning(on) {
+    routeRunning = !!on;
+    if (routeRunning) { justStartedRoute = true; clearPendingAdds(); }
+  }
+  /** 1.9.25：把模拟蓝点放到「顶部三件套下沿 ~ 底部卡片上沿」可见区域中央，并按街道级缩放（默认 16 级） */
+  function centerOnRouteDot(lat, lng, minZoom) {
+    if (!map) return;
+    var z = Math.max(map.getZoom(), minZoom || 16);
+    map.setView([lat, lng], z, { animate: false });
+    var size = map.getSize();
+    var top = FIT_PAD.top, bottom = size.y - FIT_PAD.bottom;
+    if (bottom - top < 80) return;
+    var visibleCenterY = (top + bottom) / 2;
+    var shift = size.y / 2 - visibleCenterY;
+    if (Math.abs(shift) > 4) {
+      // 当前蓝点在屏幕正中；取它南侧 shift 像素处的坐标当新中心，蓝点就落在可见区中央
+      var c = map.containerPointToLatLng([size.x / 2, size.y / 2 + shift]);
+      map.setView(c, z, { animate: false });
+    }
+  }
+  function setFitPadding(top, right, bottom, left) {
+    FIT_PAD = { top: +top || 0, right: +right || 0, bottom: +bottom || 0, left: +left || 0 };
+  }
+  function clearPendingAdds() {
+    for (var i = 0; i < pendingAdds.length; i++) clearTimeout(pendingAdds[i].timer);
+    pendingAdds = [];
+  }
+  /** 单击加点延迟 320ms 生效；双击缩放时只取消同一位置（60m 内）的待加点，快速连点不同位置不会互相吞掉 */
+  function scheduleAddRoutePoint(latlng) {
+    var item = { latlng: latlng, timer: null };
+    item.timer = setTimeout(function () {
+      for (var i = 0; i < pendingAdds.length; i++) {
+        if (pendingAdds[i] === item) { pendingAdds.splice(i, 1); break; }
+      }
+      addRoutePoint(latlng);
+    }, 320);
+    pendingAdds.push(item);
+  }
+  function cancelPendingAddsNear(latlng) {
+    for (var i = pendingAdds.length - 1; i >= 0; i--) {
+      var it = pendingAdds[i];
+      if (Math.abs(it.latlng.lat - latlng.lat) < 0.0006 && Math.abs(it.latlng.lng - latlng.lng) < 0.0006) {
+        clearTimeout(it.timer);
+        pendingAdds.splice(i, 1);
+      }
+    }
+  }
   var pts = [], line = null, routeMarkers = [];
   var previewLine = null, previewMarkers = [], currentDot = null;
 
@@ -126,6 +179,8 @@
     if (map) { try { map.remove(); } catch (e) { } map = null; marker = null; realDot = null; realRing = null; currentDot = null; }
     mode = m || 'pick';
     homeRoute = false;
+    routeRunning = false;
+    clearPendingAdds();
     pts = []; line = null; routeMarkers = []; previewLine = null; previewMarkers = [];
     lng = normLng(lng);
     // 每次进页面先清掉上一次残留的模拟点 / 实际点，保证地图上只有一个目标图钉
@@ -143,13 +198,18 @@
     map.setView([lat, lng], 16);
     setLayer(typeof layer === 'number' ? layer : 0);
     map.on('click', function (e) {
-      if (mode === 'route') addRoutePoint(e.latlng);
-      else if (mode === 'home') {
+      if (mode === 'route') {
+        scheduleAddRoutePoint(e.latlng);
+      } else if (mode === 'home') {
         // 1.9.20：主屏「模拟路线」段直接点地图加途经点；「定位」段仍是选单点
-        if (homeRoute) addRoutePoint(e.latlng);
-        else setMarker(e.latlng);
-      }
-      else if (mode === 'pick') setMarker(e.latlng);
+        // 1.9.25：路线运行中 / 定位段不往草稿里加点；非运行路线段的单击延迟生效，给双击缩放让路
+        if (homeRoute && !routeRunning) scheduleAddRoutePoint(e.latlng);
+        else if (!homeRoute) setMarker(e.latlng);
+      } else if (mode === 'pick') setMarker(e.latlng);
+    });
+    // 双击缩放：Leaflet 自己的 doubleClickZoom 负责放大，这里只取消“单击加点”的延迟任务
+    map.on('dblclick', function (e) {
+      if (e && e.latlng) cancelPendingAddsNear(e.latlng);
     });
     // 智能图层：地图中心跨过国境时自动换源（并通知 Java 换算坐标系）
     map.on('moveend', function () {
@@ -301,7 +361,9 @@
   /** on=true：进入路线编辑（隐藏单点图钉）；on=false：回到定位段（清掉草稿折线与路线预览） */
   function setHomeRoute(on) {
     homeRoute = !!on;
+    clearPendingAdds();
     if (homeRoute) {
+      if (routeRunning) justStartedRoute = true;
       hideMarker();
     } else {
       clearPreviewPath();
@@ -310,13 +372,22 @@
     }
   }
 
+  /** 1.9.25：按当前可见地图区域（顶部三件套下沿 ~ 底部卡片上沿）计算 fitBounds 留白 */
+  function fitPadOptions() {
+    var p = FIT_PAD || { top: 170, right: 66, bottom: 330, left: 14 };
+    // 1.9.25：Leaflet 1.1.1 的 fitBounds 默认带 250ms 动画，会在路线刚起步时把蓝点跟随的 16 级视角又拉回全程；改为无动画
+    return { paddingTopLeft: [p.left, p.top], paddingBottomRight: [p.right, p.bottom], maxZoom: 17, animate: false };
+  }
+
   /** 把整条路线（已规划折线优先，其次草稿折线）缩放进可见区域（避开顶部三件套和底部卡片） */
-  function fitRoute() {
+  function fitRoute(force) {
     if (!map) return;
+    // 1.9.25：路线运行中保持街道级跟随视角，预览/留白重算带来的自动 fitRoute 不把地图拉回全程；只有「看全程」传 true 才允许
+    if (routeRunning && force !== true) return;
     var target = previewLine || (pts && pts.length >= 2 ? line : null);
     if (!target) return;
     map.invalidateSize();
-    map.fitBounds(target.getBounds(), { paddingTopLeft: [30, 200], paddingBottomRight: [86, 390], maxZoom: 17 });
+    map.fitBounds(target.getBounds(), fitPadOptions());
     // 1.9.23：fitBounds 动画结束再补报一次，避免动画中途尺寸/范围未同步
     setTimeout(function () { scheduleViewReport(); }, 700);
   }
@@ -332,7 +403,7 @@
     previewLine = L.polyline(arr, { color: '#2563EB', weight: 5, opacity: 0.9 }).addTo(map);
     previewMarkers.push(L.marker(arr[0], { icon: L.divIcon({ className: 'num-icon', html: '<div class="num">起</div>', iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(map));
     previewMarkers.push(L.marker(arr[arr.length - 1], { icon: L.divIcon({ className: 'num-icon', html: '<div class="num end">终</div>', iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(map));
-    map.fitBounds(previewLine.getBounds(), { paddingTopLeft: [30, 200], paddingBottomRight: [86, 390], maxZoom: 17 });
+    if (!routeRunning) map.fitBounds(previewLine.getBounds(), fitPadOptions());
   }
 
   /** 清除主界面上的行驶路线折线（模拟停止时调用） */
@@ -384,6 +455,21 @@
       });
     } else {
       currentDot.setLatLng([lat, lng]);
+    }
+    // 1.9.25：路线运行中按街道级视角跟随蓝点——起步先放大到 16 级居中；之后蓝点快走出可见地图区才平移跟随
+    if (routeRunning && homeRoute) {
+      if (justStartedRoute) {
+        justStartedRoute = false;
+        centerOnRouteDot(lat, lng, 16);
+      } else {
+        var p = map.latLngToContainerPoint([lat, lng]);
+        var sz = map.getSize();
+        var top = FIT_PAD.top + 26, bottom = sz.y - FIT_PAD.bottom - 26;
+        var left = 30, right = sz.x - 78;
+        if (bottom - top > 60 && (p.x < left || p.x > right || p.y < top || p.y > bottom)) {
+          centerOnRouteDot(lat, lng, map.getZoom());
+        }
+      }
     }
     syncOverlap();
   }

@@ -1,6 +1,19 @@
 # 定位模拟器 CHANGELOG（自研版）
 
-本文件合并 1.9.21 / 1.9.22 / 1.9.23 / 1.9.24 四个版本的更新说明、完整校验值与回滚归档信息。早期版本见 1.9.20 及以前的历史记录。
+本文件合并 1.9.21 / 1.9.22 / 1.9.23 / 1.9.24 / 1.9.25 五个版本的更新说明、完整校验值与回滚归档信息。早期版本见 1.9.20 及以前的历史记录。
+
+## 1.9.25（versionCode 42，2026-12-20）
+
+修复实测反馈「路线模拟不是按城市道路走」：默认启用沿道路、动态留白放大视野、运行中禁止地图误加点、起步进入街道级跟随视角；授权体系与草稿格式不变，可覆盖安装。
+
+- **默认沿道路**：新增偏好 `route_snap_v1925` 默认 1；覆盖升级后旧 `route_snap_v1921=0` 且新 key 不存在时，切到「模拟路线」也自动勾选「✓ 沿道路」，无需先点 chip。`cbSnapRoad` 切换即写盘并同步写 `route_snap_v1925` / `route_snap_v1921`，`saveRouteUiPrefs` 两个 key 都写。
+- **动态地图留白**：`MainActivity.applyMapFitInsets()` 按 `rootMain` 实际高度、`topOverlay` 下沿、`cardHost` 上沿、`fabCol` 左沿换算 dp 下发 JS `setFitPadding(top,right,bottom,left)`（保证至少 120dp 可视高度）；`showRouteOnMainMap`、`setSegment` 路线段、`onPageFinished` 都补发；卡片展开/收起后 160ms `scheduleMapRefit()` 重算，未运行时重新 `fitRoute`。取代旧的固定留白 `[30,200]/[86,390]`（在 360×640dp 上只剩约 50dp、路线被缩到约 13 级）。
+- **运行中禁点地图加点、双击缩放可用**：`map.html` 增加 `routeRunning`、`pendingAdds`、`justStartedRoute`；Java `applyState` 按 `state.running && state.mode == MODE_ROUTE` 调 `setRouteRunning(true/false)`。运行中 home 地图单击 / 双击只缩放，不往草稿加点、不清预览蓝线；停止后恢复单击加点（延迟 320ms 生效，`dblclick` 取消 60m 内待加点）。
+- **街道级跟随蓝点**：路线开始运行时 `centerOnRouteDot()` 先缩到 16 级街道视角，把蓝点放到顶部三件套下沿到底部卡片上沿的可见地图带中央（按 `FIT_PAD` 定位）；之后 `setCurrent` 发现蓝点走出可见区边缘（top+26/bottom-26/left 30/right w-78）才重新居中并保持当前缩放。运行中点「看全程」改调 `fitRoute(true)` 仍可缩放到整条路线且不被自动拉回；停止后恢复全程预览。
+- **动画时序修复**：内置 Leaflet 1.1.1 的 `fitBounds` 默认带 250ms 动画，会在路线刚起步时把跟随的 16 级视角又拉回全程；`fitPadOptions()` 增加 `animate: false`，且 `fitRoute()` 在 `routeRunning` 时忽略自动调用（只有 `fitRoute(true)` 放行），`setPreviewPath()` 运行中不再 `fitBounds`。
+- **版本**：`AndroidManifest.xml` versionCode 42 / versionName 1.9.25；`GpxRoute` 导出 creator 改为 `REA MockLoc 1.9.25`。GPX 边界单测同步 creator 后重跑 13/13 通过。
+- **验证**：Android 9 模拟器（AVD fl28 / API 28，1.9.24→1.9.25 覆盖安装）免激活、旧 2 点草稿与设置保留；不点 chip 自动「✓ 沿道路」；短城区回环 `RouteQuality source=amap route=512m straight=462m maxSnap=8m ok=true`、回程 1330m/8m；远距城区 `source=amap route=5354m straight=4631m maxSnap=84m ok=true`、回程 5454m/84m；运行中双击地图草稿 md5 不变、地图放大、预览保留；停止后单击加点、撤销回原 2 点；跟随视角截图蓝点居中约 16 级、蓝线贴道路，运行中「看全程」显示整圈，停止回到全程预览与「开始路线模拟」；切 chip 两次 `route_snap_v1925` 立即写 0/1。
+- **已知取舍**：快速在不同位置连续点两下可能被 WebView/Leaflet 识别成双击缩放，只加成一个点或取消第二个；密集加点请稍慢逐下点或用「＋ 加点」；运行中不能加点，先停止。本轮只在 Android 9 模拟器复验，未连 OPPO 真机；乡村路网绕行仍在（RouteQuality、>60m 提示、失败回退直线并写明原因不变）；离线覆盖 chip 仍统计 10–15 级。
 
 ## 1.9.24（versionCode 41，2026-12-20）
 
@@ -54,13 +67,15 @@
 | 1.9.22 | 39 | 6,374,968 | `EC7CCCB1903AEDEE69FBA96786CF68218F86503F449A0E5265680ADA5B415B94` | 6,209,184 | 3,819 |
 | 1.9.23 | 40 | 6,374,968 | `6A6C2FCCD53F80DB2F3F13374F36529C852808DA3D5D8AAF060862733EACE5F4` | 6,212,979 | 6,995 |
 | 1.9.24 | 41 | 6,374,968 | `763528A9735A048684A94F2FB4071D2BB8DE9B28689B04B1CE9183F5FCEE083B` | 6,211,940 | 5,709 |
+| 1.9.25 | 42 | 6,379,064 | `61767D4C6069BD3C85B0239442FEAC33AC700616A9F4A10E8572963E63D2B929` | 6,214,535 | 7,197 |
 
-- 签名证书 SHA-256（1.9.20–1.9.24 全部一致）：`1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64`（DN `CN=FakeLocationRebuild`）。
+- 签名证书 SHA-256（1.9.20–1.9.25 全部一致）：`1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64`（DN `CN=FakeLocationRebuild`）。
 - 1.9.23 ZIP SHA-256：`3424FAEB161482F26A0869D99F7995B41AE5BE790EB1641AA72186D5F90B0A0B`；1.9.23 更新说明 SHA-256：`C9FA37A4539F4959AE6C2E51DBF140BDFBF7FBF557FEF986E44B2A870333CA76`。
 - 1.9.24 ZIP SHA-256：`D487F0B41C0FFAFDC61A5C32735D39ECB14D14479799EBA75CFB1DFA08D213E7`；1.9.24 更新说明 SHA-256：`61B9462E9F620BB696BC065671DC8771995F28E9C8C9D0CA1F79EC4C023FB945`。
-- 归档位置：`E:\C盘搬家\用户文件夹\Desktop\定位模拟器合集\`（1.9.20–1.9.24 的 APK、ZIP、更新说明均保留）。
+- 1.9.25 ZIP SHA-256：`3479E68B01954F8143A2B6DA79642A18C776D3351BD4A6B4608AC76F81A4858E`；1.9.25 更新说明 SHA-256：`71F7062D2429791C72676D64DE89EFE9EF3271EAA27ECB4C4B7250EC4FFA12AF`。
+- 归档位置：`E:\C盘搬家\用户文件夹\Desktop\定位模拟器合集\`（1.9.20–1.9.25 的 APK、ZIP、更新说明均保留）。
 - 注意：工程 `dist\定位模拟器-1.9.21.apk` 曾遗留另一份 6,374,968 字节的未归档构建（SHA-256 `8D3E4D9B...`）；回滚请以上表合集目录里的 1.9.21 规范包（`F458E421...`）为准。
-- GitHub Release 按用户要求只保留最新版（v1.9.24）；历史回滚包在本地合集目录，不随 GitHub 删除。
+- GitHub Release 按用户要求只保留最新版（v1.9.25）；历史回滚包（含 1.9.24）在本地合集目录，不随 GitHub 删除。
 
 ## 回滚说明
 

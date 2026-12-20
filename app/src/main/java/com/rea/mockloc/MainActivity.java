@@ -197,6 +197,8 @@ public class MainActivity extends Activity {
     /** 运行开始时间戳（胶囊/选点卡计时用） */
     private long runStartWall;
     private boolean runModeRoute;
+    /** 1.9.25：主屏地图是否处于「路线模拟运行中」（运行中禁用点地图加点，避免双击放大误加点/清掉预览线） */
+    private boolean mapRouteRunning;
     private MockState lastState;
     /** 注入日志（最新在前，最多 50 条） */
     private final List<String> injectLogs = new ArrayList<String>();
@@ -306,6 +308,14 @@ public class MainActivity extends Activity {
                 }
             }
         }
+        // 1.9.25：路线模拟运行中，地图点按/双击只做缩放，不再往途经点草稿里加点
+        boolean routeRunNow = state.running && state.mode == MockState.MODE_ROUTE;
+        if (routeRunNow != mapRouteRunning) {
+            mapRouteRunning = routeRunNow;
+            if (mapReady && webMap != null) {
+                webMap.evaluateJavascript("setRouteRunning(" + (mapRouteRunning ? "true" : "false") + ")", null);
+            }
+        }
         refreshCapsule();
         refreshLocCard();
         refreshPrimary();
@@ -409,7 +419,9 @@ public class MainActivity extends Activity {
         } else {
             etSpeed.setText(ROUTE_SPEED_DEFAULTS[Math.max(0, Math.min(ROUTE_SPEED_DEFAULTS.length - 1, savedRouteMode))]);
         }
-        cbSnapRoad.setChecked(Prefs.getInt(this, "route_snap_v1921", 0) == 1);
+        // 1.9.25：新安装默认勾选「沿道路」（旧 key 默认 0，导致用户点了路线直接走直线连点，以为软件不按城市道路走）；
+        // 用新 key 让 1.9.24 及以前一直用默认值的用户升级后也自动切到沿道路；之后手动切换立即保存。
+        cbSnapRoad.setChecked(Prefs.getInt(this, "route_snap_v1925", 1) == 1);
         // 1.9.9：折返次数仅在「往返」模式显示
         spRouteLoop.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -426,6 +438,9 @@ public class MainActivity extends Activity {
         cbSnapRoad.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                // 1.9.25：切换「沿道路 / 直线连点」立即落盘（以前只在 onPause 才存，强杀/崩溃会回到旧状态）
+                Prefs.saveInt(MainActivity.this, "route_snap_v1925", isChecked ? 1 : 0);
+                Prefs.saveInt(MainActivity.this, "route_snap_v1921", isChecked ? 1 : 0);
                 updateLoopUi(spRouteLoop.getSelectedItemPosition());
             }
         });
@@ -858,6 +873,7 @@ public class MainActivity extends Activity {
             Prefs.saveInt(this, "route_mode_v1921", spRouteMode.getSelectedItemPosition());
             Prefs.saveInt(this, "route_loop_v1921", spRouteLoop.getSelectedItemPosition());
             Prefs.saveInt(this, "route_snap_v1921", cbSnapRoad.isChecked() ? 1 : 0);
+            Prefs.saveInt(this, "route_snap_v1925", cbSnapRoad.isChecked() ? 1 : 0);
             String v = etSpeed.getText() == null ? "" : etSpeed.getText().toString().trim();
             if (v.length() > 0) {
                 Prefs.saveString(this, "route_speed_v1921", v);
@@ -1536,6 +1552,46 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 1.9.25：把顶部三件套下沿 ~ 底部卡片上沿的真实可见区域（dp）下发给地图，供 fitBounds 留白。
+     *  原先写死 paddingTopLeft[30,200] / paddingBottomRight[86,390] 是 CSS px（约 dp），在 360×640dp 手机上
+     *  只剩约 50dp 可视高度，短路线被缩到 13 级左右，粗蓝线看着像横穿街区、贴不上路。 */
+    private void applyMapFitInsets() {
+        if (!mapReady || webMap == null) {
+            return;
+        }
+        View root = findViewById(R.id.rootMain);
+        if (root == null || root.getHeight() <= 0) {
+            return;
+        }
+        int h = root.getHeight();
+        int w = root.getWidth();
+        float d = getResources().getDisplayMetrics().density;
+        int topPx = topOverlay != null ? topOverlay.getBottom() : 0;
+        int bottomPx = 0;
+        if (cardHost != null && cardHost.getVisibility() == View.VISIBLE) {
+            bottomPx = Math.max(0, h - cardHost.getTop());
+        }
+        int rightPx = 0;
+        if (fabCol != null && fabCol.getVisibility() == View.VISIBLE) {
+            rightPx = Math.max(0, w - fabCol.getLeft());
+        }
+        int totalDp = Math.round(h / d);
+        int top = Math.round(topPx / d) + 8;
+        int bottom = Math.round(bottomPx / d) + 10;
+        int right = Math.round(rightPx / d) + 8;
+        int left = 14;
+        int minGap = 120;
+        if (top + bottom > totalDp - minGap) {
+            int overflow = top + bottom - Math.max(0, totalDp - minGap);
+            bottom = Math.max(0, bottom - overflow);
+            if (top + bottom > totalDp - minGap) {
+                top = Math.max(0, totalDp - minGap - bottom);
+            }
+        }
+        webMap.evaluateJavascript(String.format(java.util.Locale.US,
+                "setFitPadding(%d,%d,%d,%d)", top, right, bottom, left), null);
+    }
+
     /** 主界面地图画行驶路线（WGS84 → 当前图层显示坐标后交给 setPreviewPath） */
     private void showRouteOnMainMap() {
         if (!mapReady || webMap == null) {
@@ -1545,6 +1601,7 @@ public class MainActivity extends Activity {
         if (json == null) {
             return;
         }
+        applyMapFitInsets();
         evalJs("setPreviewPath(" + json + ")");
     }
 
@@ -1595,7 +1652,7 @@ public class MainActivity extends Activity {
             setSegment(SEG_ROUTE);
         }
         if (mapReady && webMap != null) {
-            webMap.loadUrl("javascript:fitRoute()");
+            webMap.loadUrl("javascript:fitRoute(true)");
         }
     }
 
@@ -2810,6 +2867,14 @@ public class MainActivity extends Activity {
                         d[0], d[1], layer,
                         MapLayers.jsString(MapLayers.layerSpecJson()),
                         MapLayers.jsString(Geo.polygonsJson())));
+                // 1.9.25：WebView 重建后补发运行状态与地图可见区域留白
+                view.evaluateJavascript("setRouteRunning(" + (mapRouteRunning ? "true" : "false") + ")", null);
+                view.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        applyMapFitInsets();
+                    }
+                }, 150);
                 // 1.9.20：如果当前就在「模拟路线」段（WebView 被回收重建也走这里），初始化完立刻切回路线编辑态并重画路线
                 if (segIndex == SEG_ROUTE) {
                     view.loadUrl("javascript:setHomeRoute(true)");
@@ -3443,6 +3508,25 @@ public class MainActivity extends Activity {
                 btnRouteMore.setVisibility(collapsed ? View.GONE : View.VISIBLE);
             }
         }
+        // 1.9.25：卡片展开/收起后可见地图区域变了，重新下发留白并重排路线视野
+        scheduleMapRefit();
+    }
+
+    /** 1.9.25：等布局稳定后重新计算地图留白；在路线段且未运行时把路线重新缩放到可见区域 */
+    private void scheduleMapRefit() {
+        if (!mapReady || webMap == null) {
+            return;
+        }
+        webMap.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                applyMapFitInsets();
+                if (segIndex == SEG_ROUTE && !lastRunning
+                        && (previewLats != null ? previewLats.length >= 2 : routePoints.size() >= 2)) {
+                    webMap.loadUrl("javascript:(function(){try{fitRoute();}catch(e){}})()");
+                }
+            }
+        }, 160);
     }
 
     // ---------------- 顶部三件套 / 分段 / 底部 tab ----------------
@@ -3470,10 +3554,18 @@ public class MainActivity extends Activity {
                 }
             } else {
                 webMap.loadUrl("javascript:setHomeRoute(true)");
+                // 1.9.25：先按当前顶部三件套 / 底部卡片实际位置下发留白，再画线/缩放
+                applyMapFitInsets();
                 syncMainMapRouteView();
                 // 1.9.20：切进路线段时把已有途经点/草稿缩到可见区域（避开顶部三件套和底部卡片）
                 if (!lastRunning && (previewLats != null ? previewLats.length >= 2 : routePoints.size() >= 2)) {
-                    webMap.loadUrl("javascript:(function(){try{fitRoute();}catch(e){}})()");
+                    webMap.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            applyMapFitInsets();
+                            webMap.loadUrl("javascript:(function(){try{fitRoute();}catch(e){}})()");
+                        }
+                    }, 80);
                 }
             }
         }

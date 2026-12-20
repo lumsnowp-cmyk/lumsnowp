@@ -3,12 +3,12 @@
 一个从零手写、可直接安装运行的 Android 模拟定位 App。纯原生 Java（无 AndroidX、无 Kotlin、无第三方 SDK），内置 Leaflet 地图页，支持定点模拟、路线模拟、收藏管理。
 
 - 包名：`com.rea.mockloc`
-- 当前版本：**1.9.24（versionCode 41）**
-- APK 大小：6,374,968 字节
-- APK SHA-256：`763528A9735A048684A94F2FB4071D2BB8DE9B28689B04B1CE9183F5FCEE083B`
+- 当前版本：**1.9.25（versionCode 42）**
+- APK 大小：6,379,064 字节
+- APK SHA-256：`61767D4C6069BD3C85B0239442FEAC33AC700616A9F4A10E8572963E63D2B929`
 - minSdk 21 / targetSdk 33 / compileSdk 35
 - 签名证书 SHA-256：`1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64`
-- 下载（最新 Release）：<https://github.com/lumsnowp-cmyk/lumsnowp/releases/latest/download/mockloc-1.9.24.apk>
+- 下载（最新 Release）：<https://github.com/lumsnowp-cmyk/lumsnowp/releases/latest/download/mockloc-1.9.25.apk>
 - 完整更新日志与历史校验值：[CHANGELOG.md](CHANGELOG.md)
 
 ## 功能概览
@@ -23,6 +23,14 @@
 | 收藏管理 | 收藏点位 / 路线（底部弹层分页 + 搜索），长按心形改备注或删除，载入后地图自动跟随居中 |
 | 在线更新 | App 内检查 GitHub Release 最新版本并下载安装 |
 
+## 1.9.25 路线模拟沿城市道路修复（2026-12-20）
+
+- **默认启用「沿道路」**：新增偏好 `route_snap_v1925` 默认 1，升级后切到「模拟路线」直接显示「✓ 沿道路」，不用先手动点 chip；切换即写盘并同步写新旧两个 key。修掉了 1.9.24 沿用旧 key 默认 0、覆盖升级后默认直线连点的最直接原因。
+- **动态地图留白，不再把整条路线缩到 13 级**：`applyMapFitInsets()` 按顶部三件套下沿、底部卡片上沿、右侧圆钮左沿实际位置换算 dp 调 `setFitPadding`（至少留 120dp 可视高度），卡片展开/收起后自动重算；旧的固定留白 `[30,200]/[86,390]` 在 360×640dp 上只剩约 50dp，5dp 粗蓝线盖住整条街，看着像斜穿小区。
+- **运行中/双击地图不误加点**：`applyState` 把 `routeRunning` 同步到 `map.html`；运行中 home 地图单击/双击只缩放，不往草稿加点、不清预览蓝线。停止后恢复单击加点（延迟 320ms 生效，双击只取消 60m 内待加点）。
+- **街道级跟随蓝点**：路线开始运行时缩放到 16 级街道视角，蓝点放到顶部三件套与底部卡片之间的可见地图带中央；走出可见区边缘才平移跟随并保持缩放。运行中点「看全程」仍可缩放到整条路线且不被拉回，停止后回到全程预览。修复内置 Leaflet 1.1.1 `fitBounds` 默认 250ms 动画覆盖起步视角的时序问题（`animate:false`，运行中忽略自动 `fitRoute`）。
+- **验证**：Android 9 模拟器（API 28，1.9.24→1.9.25 覆盖安装）免激活、旧 2 点草稿与设置保留；短城区 `RouteQuality source=amap route=512m straight=462m maxSnap=8m ok=true`、回程 1330m/8m；远距城区 5354m/5454m maxSnap=84m `ok=true`；运行中双击地图草稿 md5 不变、地图放大、预览保留；停止后单击加点并撤销回 2 点；跟随视角蓝点居中约 16 级、蓝线贴 G207/街巷，运行中「看全程」显示整圈；GPX 边界单测同步 creator 后 13/13 通过。本轮只在 Android 9 模拟器复验，未连 OPPO 真机。
+- **取舍/限制**：不同位置快速连点两下可能被识别为双击缩放，只加成一个点或取消第二个，密集加点请稍慢或用「＋ 加点」；运行中不能加点，先停止；乡村路网绕行仍在（RouteQuality、>60m 提示、失败回退直线并写明原因不变）；离线覆盖 chip 仍只统计 10–15 级。
 ## 1.9.24 手动加点改版（2026-12-20）
 
 - **手动加点不限数量**：删除 `MainActivity.addCenterPointToRoute` 与 `map.html addRoutePoint` 的 8 点上限和 `onRouteFull` 回调，地图点选 / 「＋ 加点」可以一直加；路线卡节点条前 6 个点 + 「共 N 点」横向滚动，胶囊实时显示点数。
@@ -49,10 +57,10 @@
 | 1.9.21 | 38 | 6,366,776 | `F458E421C377A61897A01D2571DAB269F6704DD51B3B07E6FEAEB5E8739F70E4` |
 | 1.9.22 | 39 | 6,374,968 | `EC7CCCB1903AEDEE69FBA96786CF68218F86503F449A0E5265680ADA5B415B94` |
 | 1.9.23 | 40 | 6,374,968 | `6A6C2FCCD53F80DB2F3F13374F36529C852808DA3D5D8AAF060862733EACE5F4` |
-| 1.9.24 | 41 | 6,374,968 | `763528A9735A048684A94F2FB4071D2BB8DE9B28689B04B1CE9183F5FCEE083B` |
+| 1.9.24 | 41 | 6,374,968 | `61767D4C6069BD3C85B0239442FEAC33AC700616A9F4A10E8572963E63D2B929` |
 
-- 1.9.20–1.9.24 签名证书 SHA-256 一致：`1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64`（DN `CN=FakeLocationRebuild`）。
-- 历史回滚包（APK / ZIP / 更新说明）保留在本地桌面「定位模拟器合集」目录，校验值以 `CHANGELOG.md` 为准；GitHub Release 只保留最新 v1.9.24。工程 `dist` 下旧 1.9.21 残留构建已用合集规范包覆盖，回滚请认 `F458E421...`。
+- 1.9.20–1.9.25 签名证书 SHA-256 一致：`1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64`（DN `CN=FakeLocationRebuild`）。
+- 历史回滚包（APK / ZIP / 更新说明）保留在本地桌面「定位模拟器合集」目录，校验值以 `CHANGELOG.md` 为准；GitHub Release 只保留最新 v1.9.25。工程 `dist` 下旧 1.9.21 残留构建已用合集规范包覆盖，回滚请认 `F458E421...`。
 - 跨版本兼容：1.9.22 首次启动会把 1.9.20/1.9.21 的 `SharedPreferences route_draft_v1920` 草稿自动迁移到 `filesDir/route_draft.txt`；1.9.24 沿用该文件并增加可选 `file` 标记，无标记且 >8 点的旧草稿按导入轨迹处理，2–8 点按手动路线恢复；覆盖安装保留激活、收藏、设置。
 
 ## 已知口径与未覆盖回归

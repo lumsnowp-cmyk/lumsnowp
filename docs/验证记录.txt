@@ -131,3 +131,45 @@ versionCode 40 / versionName 1.9.23；签名证书 SHA-256 1ee23b9082e9f6d908291
   定位模拟器-1.9.24-APK压缩包.zip 6,211,940 B，SHA-256 D487F0B41C0FFAFDC61A5C32735D39ECB14D14479799EBA75CFB1DFA08D213E7（内含 APK + 更新说明）。
 - 终版 APK 同时用于模拟器与 OPPO 真机验证；重编后终版 SHA 7635…083B 为唯一交付包。
 - 证据截图/文件：D:\REA\work\v1924_*.png、oppo_1924_*.png、ui_import.xml、ui_oppo1924.xml、test10.gpx；测试 GPX 仍在模拟器 /sdcard/Download/test10.gpx。
+
+九、1.9.25 路线模拟沿城市道路修复（2026-12-20）
+
+需求/反馈：用户实测 1.9.24 后反馈「路线模拟不是按照城市道路来走的」，要求用模拟器实测排查并修复。
+
+1) 根因排查
+- 默认没开沿道路：MainActivity.setupSpinners 原按 Prefs.getInt("route_snap_v1921", 0)==1 设 cbSnapRoad，默认 0；1.9.24 覆盖安装后模拟器 chip 初始为灰「直线连点」，不点 chip 直接开始就是途经点直连。
+- 视野被压太低：fitRoute / setPreviewPath 原先写死 paddingTopLeft [30,200] / paddingBottomRight [86,390]（Leaflet CSS px≈dp）。360×640dp 手机上扣掉顶部三件套约 168dp 和底部卡片约 322dp 后仅剩约 50dp，整条路线 fit 到约 13 级，5dp 粗蓝线覆盖多条街，看着像斜穿小区；用高德原始 z17 瓦片叠原折线核对，折线实际贴合万锦路等窄街巷，坐标无数百米偏移；万达→宾阳楼回程 3.69km 是单行道绕行。
+- 运行中/双击误加点：map.html 的 map.on('click') 在 mode==='home' && homeRoute 没有 routeRunning 守卫，运行中双击想放大被当成两次加点，addRoutePoint 先 clearPreviewPath() 清掉预览蓝线并往草稿塞点。
+- 验证路网规划本身生效：RouteQuality source=amap route=512m straight=462m maxSnap=8m ok=true、回程 1330m/8m；远距城区 5354m/5454m maxSnap=84m ok=true；dumpsys location 注入点与折线线性插值一致。
+
+2) 改动
+- MainActivity.java：新增 route_snap_v1925 默认 1，cbSnapRoad 切换即落盘并同步写 v1925/v1921，saveRouteUiPrefs 两个 key 都写；新增 mapRouteRunning 并在 applyState 中按 state.running && state.mode==MODE_ROUTE 调 JS setRouteRunning(true/false)；新增 applyMapFitInsets() 按 rootMain/topOverlay/cardHost/fabCol 实际位置换算 dp 调 setFitPadding（保证至少 120dp 可视高度），showRouteOnMainMap、setSegment 路线段、onPageFinished 补发；新增 scheduleMapRefit() 在卡片展开/收起后 160ms 重算，未运行且有草稿/预览时 fitRoute；openPreview 运行中调用改为 fitRoute(true)。
+- map.html：新增 routeRunning / pendingAdds / justStartedRoute / FIT_PAD 默认 {top:170,right:66,bottom:330,left:14}；新增 setRouteRunning、setFitPadding、clearPendingAdds、scheduleAddRoutePoint（单击延迟 320ms 生效，dblclick 取消 60m 内待加点）、cancelPendingAddsNear、fitPadOptions、centerOnRouteDot；运行中 home 地图点击不加点，停止后恢复；fitRoute(force) 运行中忽略自动调用，setPreviewPath 运行中不 fitBounds；fitPadOptions 加 animate:false（内置 Leaflet 1.1.1 的 fitBounds 默认 250ms 动画，曾在起步时把 16 级跟随视角又拉回 14.5 级）；setCurrent 在 routeRunning && homeRoute 时首拍 centerOnRouteDot(lat,lng,16)，之后蓝点走出可见区（top+26/bottom-26/left 30/right w-78）才重新居中并保持当前缩放。
+- 版本：AndroidManifest.xml versionCode 42 / versionName 1.9.25；GpxRoute.java creator "REA MockLoc 1.9.25"。
+- 构建：dist\定位模拟器-1.9.25.apk 6,379,064 B；classes.dex SHA-256 0AF7C19218073F4B7ABAC79071309CCB89DB4A1339C8BC58802D15C839E02BE6；完整性自洽检查 OK；APK SHA-256 61767D4C6069BD3C85B0239442FEAC33AC700616A9F4A10E8572963E63D2B929；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与 1.9.20–1.9.24 一致）；aapt2 核对 versionCode=42 / versionName=1.9.25。
+
+3) Android 9 模拟器验证（AVD fl28 / API 28，adb serial emulator-5558，root，1080×1920）
+- 1.9.24 → 1.9.25 覆盖安装保留草稿（gcj;30.339015,112.223420;30.342500,112.220800）与设置；旧 route_snap_v1921=0、新 key 不存在时切「模拟路线」自动显示蓝底「✓ 沿道路」（v1925_route_before.png）。
+- 短城区回环：logcat RouteQuality source=amap（后命中缓存 source=cache）route=512m straight=462m maxSnap=8m(第2点) ok=true，回程 route=1330m straight=462m maxSnap=8m(第1点) ok=true（v1925_run_short.png）。
+- 远距城区回归（不点 chip）：RouteQuality source=amap route=5354m straight=4631m maxSnap=84m(第1点) ok=true，回程 5454m maxSnap=84m ok=true，界面「✓ 沿道路」、剩余 10.7 km（v1925_urban_run.png）。
+- 运行中双击地图 (700,450)：草稿 md5 前后一致 e97cf22ad08dfcf2bd1a86e906cec8cb，地图放大到 16+，预览蓝线保留（v1925_running_dbltap2.png）；运行中单击空白 (150,850) 草稿仍不变（v1925_tapcheck.png）。
+- 停止后双击 (700,450)：草稿不变、地图放大（v1925_stopped_dbltap.png）；随后单击约 0.6s 新增 1 点，点「撤销」后草稿内容回到原始 2 点（v1925_mapready.png）。
+- chip 连续切换两次：route_snap_v1925 立即由 1 写为 0 再写回 1，route_snap_v1921 同步写。
+- 跟随视角（关键回归）：
+  * 起步 2%（v1925_final_follow.png）：约 16 级街道视角，蓝点在可见地图带中央（模拟位置标签右侧），蓝线压在 G207 与东升街巷上，不再整圈缩在 13 级。
+  * 运行到 22%（v1925_follow_later.png）：蓝点保持可见带中央，地图已跟随平移，路线贴东环路/G207，剩余 1.4 km。
+  * 运行中点「看全程」（v1925_running_fitall.png）：缩放到整圈路线（29%），蓝点在西北角，未被自动跟随拉回。
+  * 停止（v1925_stopped.png）：蓝点隐藏，回到整圈预览，卡片按钮恢复「▶ 开始路线模拟」，胶囊「已停止 · 真实定位已恢复」。
+- 说明：调试过程中曾出现「跟随视角首拍被 fitBounds 动画拉回 14.5 级」的问题，加 JS 状态日志定位到 Leaflet 1.1.1 fitBounds 默认动画在 250ms 后覆盖 setView；改为 animate:false 后复测正常（上述 v1925_final_follow.png 为终版 APK 截图）。
+- 备注：快速在不同位置连续点两下会被 WebView/Leaflet 识别为双击缩放，只加成一个点或取消第二次（v1925_after_rapid.png）；顺序隔开单击均正常（v1925_two_added.png）。本轮未连 OPPO 真机，真机未复验。
+
+4) GPX 边界单测
+- D:\REA\work\gpx_test\TestGpx2.java 的 creator 断言同步为 "REA MockLoc 1.9.25"，用当前 GpxRoute.java 重编运行：RESULT pass=13 fail=0（含 5000/5001 截断、KML、8MB、toGpx 转义等）。
+
+5) 产物与校验
+- 合集目录 E:\C盘搬家\用户文件夹\Desktop\定位模拟器合集\：
+  定位模拟器-1.9.25.apk 6,379,064 B，SHA-256 61767D4C6069BD3C85B0239442FEAC33AC700616A9F4A10E8572963E63D2B929；
+  1.9.25 更新说明.txt 7,197 B，SHA-256 71F7062D2429791C72676D64DE89EFE9EF3271EAA27ECB4C4B7250EC4FFA12AF；
+  定位模拟器-1.9.25-APK压缩包.zip 6,214,535 B，SHA-256 3479E68B01954F8143A2B6DA79642A18C776D3351BD4A6B4608AC76F81A4858E（内含 APK + 更新说明）。
+- 1.9.20–1.9.24 的 APK / ZIP / 更新说明继续保留在合集目录，可回滚。
+- 证据截图：D:\REA\work\v1925_route_before.png、v1925_run_short.png、v1925_running_dbltap2.png、v1925_tapcheck.png、v1925_stopped_dbltap.png、v1925_urban_run.png、v1925_final_follow.png、v1925_follow_later.png、v1925_running_fitall.png、v1925_stopped.png、v1925_after_rapid.png、v1925_two_added.png；瓦片核对 D:\REA\work\tiles_route_overlay.png 等。
