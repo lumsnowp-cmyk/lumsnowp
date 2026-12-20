@@ -46,7 +46,7 @@ versionCode 40 / versionName 1.9.23；签名证书 SHA-256 1ee23b9082e9f6d908291
 7) 启动/停止定位回归：点「开始定位」→胶囊「运行中 · 注入 30.746572, 112.452579」、按钮「■ 停止并恢复真实定位」；点停止后 service 中无 MockService 记录，界面恢复「已选点 · …」「▶ 开始定位」。
 8) logcat 全程无 FATAL EXCEPTION；dumpsys package 核对 versionName=1.9.23 versionCode=40。
 说明：
-- 未单独真机验证的分支：Android 9 及以下 SAF 导出路径（本机 Android 15，仅代码分支/编译通过）；MockService 启动失败撤通知分支（OPPO 不允许 adb 改 mock_location appops，无法构造缺权限失败场景，代码已审阅）。
+- 发布当时未在真机单独验证的分支：Android 9 及以下 SAF 导出路径（本机 Android 15，仅代码分支/编译通过）；MockService 启动失败撤通知分支（OPPO 不允许 adb 改 mock_location appops，无法构造缺权限失败场景，代码已审阅）。—— 这两项及「路线太短」失败撤通知、跨版本升级、GPX 边界单测已在发布后用模拟器/单测补验，见第七节。
 - 左上角绿/黄「120」为 OPPO 系统帧率叠层，非本应用问题。
 - 测试文件 audit-single.gpx / audit-rtept.gpx / audit-6000.gpx / rea-mockloc-route.gpx / rea-mockloc-route.gpx (1) / ui_audit.xml 已从手机清理；测试草稿已清空。
 
@@ -55,3 +55,40 @@ versionCode 40 / versionName 1.9.23；签名证书 SHA-256 1ee23b9082e9f6d908291
 - 定位模拟器-1.9.23-APK压缩包.zip（6,211,393 字节：APK + 1.9.23 更新说明.txt）
 - 1.9.23 更新说明.txt（3,881 字节）
 - 截图：D:\REA\work\a1923_back.xml / a1923_sheet.xml（返回键关弹层）、a1923_settings.png（设置页无地图页）、a1923_trunc.png（6000→5000 截断提示）、a1923_offline.png（修复前覆盖不一致复现）、a1923_final_tap2.png（绿色 chip 点击无缺失）、a1923_more2.png（直线约 29 m）、a1923_export2.png（导出 Toast 完整文件名）、a1923_stopcheck.png（停止后恢复）
+
+七、WorkBuddy 核查补正与追加验证（2026-12-20）
+
+核查来源：WorkBuddy 对 1.9.21→1.9.23 交付记录的评审（11 条 + 引用核查）；逐条核对结论见 CHANGELOG.md 与回复。
+
+1) 完整校验值与签名指纹（合集目录规范包）
+- 1.9.21（vc38，合集规范版）：6,366,776 B；SHA-256 F458E421C377A61897A01D2571DAB269F6704DD51B3B07E6FEAEB5E8739F70E4。
+- 1.9.22（vc39）：6,374,968 B；SHA-256 EC7CCCB1903AEDEE69FBA96786CF68218F86503F449A0E5265680ADA5B415B94。
+- 1.9.23（vc40）：6,374,968 B；SHA-256 6A6C2FCCD53F80DB2F3F13374F36529C852808DA3D5D8AAF060862733EACE5F4。
+- 1.9.20（vc37）：6,366,776 B；SHA-256 56D3DABA03D80AD17F681867B55E1138CA36E34AA474795E16BFFC60C246602B。
+- apksigner --print-certs：1.9.20 / 1.9.21 / 1.9.22 / 1.9.23 四版签名证书 SHA-256 均为 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（DN CN=FakeLocationRebuild）。
+- 发现并处理：工程 dist\定位模拟器-1.9.21.apk 曾为另一份 6,374,968 B、SHA-256 8D3E4D9B21852485E56DCADC8CA9542DB51972ED40C845FEB3B56B2DCBD89C50 的未归档构建（与 1.9.21 说明不符）；已用合集规范包覆盖，回滚认合集版 F458…70E4。桌面合集 1.9.20–1.9.23 的 APK/ZIP/更新说明原本均保留。
+
+2) 跨版本覆盖升级复验（AVD fl30，Android 11 / API 30，模拟器 root）
+- 安装合集 1.9.21 → 临时测试密钥激活（临时授权库 mgr-emu-test，不碰真实 license.db）→ 切「模拟路线」点地图加 3 点，shared_prefs 写入旧格式 route_draft_v1920 = gcj;39.910149,116.395939;39.910527,116.397484;39.910149,116.398792；收藏 1 个点。
+- 覆盖安装 1.9.22：直接进 MainActivity（无需重新激活），收藏 chip 仍为「已收藏」，切路线显示「已选路线 · 3 个点」（旧 prefs 草稿恢复）；点地图加第 4 点后生成 /data/data/com.rea.mockloc/files/route_draft.txt（87 B，4 点），旧 prefs 键被消费。
+- 覆盖安装 1.9.23：直接进主界面，收藏保留，路线显示「已选路线 · 4 个点」，route_draft.txt 原样，lic_v19_key 仍在。
+- 备注：1.9.21 弹更新提示时中文破折号显示 ???（1.9.23 已修 UTF-8 分块截断问题）。
+- 证据：emu_1922_open.xml、emu_1922_route.xml、emu_1923_open.xml、emu_1923_route.xml、emu_1921_draft4.png、emu_1921_fav.png（D:\REA\work）。
+
+3) GPX 边界单测（D:\REA\work\gpx_test\TestGpx2.java，JDK 25 javac，13 项全过 pass=13 fail=0）
+- 单/双引号 + 乱序属性=2；命名空间前缀元素 <gpx:trkpt lat lon> 通过（前缀属性 gpx:lat 不符合 GPX1.1，不支持）；trk/rte/wpt 混合取 trk，只有 rte 取 rte，只有 wpt 取 wpt，trk 全非法回落 rte；UTF-8 BOM + CRLF 正常；非法坐标（lat ±91、lon ±181、非数字、缺 lon、NaN、Infinity、空值）跳过、合法空白 trim 后保留；恰好 5000 点不截断（truncated=false）；5001 点保留前 5000 且 truncated=true（不是整份拒绝）；KML 5001 同样保留前 5000 且 truncated=true；readAll 超过 8 MB 抛异常；toGpx 输出 2 个 trkpt、转义 &、creator="REA MockLoc 1.9.23"。
+
+4) 失败撤通知复验（AVD fl30 / API 30 + fl28 / API 28）
+- 路线太短（API 30，1.9.23）：root 写入 2 个重合点草稿（gcj;39.910000,116.396000 重复），开始路线模拟触发 <1m 失败；logcat NotificationService 记录 pkg=com.rea.mockloc granting notification_sound（证明前台通知先发出），结束后 dumpsys activity services 无 MockService、dumpsys notification 活动 NotificationRecord 0，证明 abandonIdleForeground() 清理生效。
+- 缺模拟位置权限（API 28，Android 9，1.9.23）：新装后未在开发者选项选择模拟位置应用，点「开始路线模拟」/定位启动失败，界面胶囊显示「缺少模拟位置权限：请到「开发者选项 → 选择模拟位置信息应用」选中本应用」；结束后活动通知 0、MockService 为 0（mArchive 里有 2 条历史记录属正常归档）。之后 appops set android:mock_location allow 恢复。
+
+5) Android 9 及以下 SAF 导出实测（AVD fl28，Android 9 / API 28，1.9.23）
+- 新装并激活（临时授权库 mgr-emu28-test）→ 写入 3 点 WGS84 草稿 → 切模拟路线显示「已选路线 · 3 个点」→ 更多 → 导出 GPX → 系统 DocumentsUI（com.android.documentsui/.picker.PickActivity）打开，默认文件名 rea-mockloc-route.gpx，点 SAVE → 返回 MainActivity。
+- 落盘 /sdcard/Download/rea-mockloc-route.gpx 349 B，含 XML 声明、gpx version=1.1 creator="REA MockLoc 1.9.23"、3 个 trkpt（30.7400000,112.4500000 / 30.7410000,112.4510000 / 30.7420000,112.4520000）；界面草稿仍在（已选路线 · 3 个点）。
+- 证据：emu28_lic.png、emu28_saf.png、emu28_saf.xml、emu28_exported.png、emu28_exported.xml（D:\REA\work）。
+
+6) 文档与产物更新
+- 新增 CHANGELOG.md（合并 1.9.21/1.9.22/1.9.23，附 1.9.20–1.9.23 完整 SHA-256、ZIP/说明字节数、签名指纹、本地归档与回滚说明），并同步到桌面合集。
+- 重写「1.9.23 更新说明.txt」：补 GPX 5000 点边界与单测、跨版本升级/API28 SAF/撤通知验证、离线覆盖口径、乡村吸附 RouteQuality 准确措辞、长轨迹/8 点优先级、未覆盖回归说明；重打包 定位模拟器-1.9.23-APK压缩包.zip（APK 不变，SHA 6A6C…E5F4；新 ZIP 6,212,979 B，SHA-256 3424FAEB161482F26A0869D99F7995B41AE5BE790EB1641AA72186D5F90B0A0B）。
+- README（GitHub 简版）与 docs/验证记录.txt 同步修订；Release v1.9.23 body 更新为修订后的说明（APK 资产不变）。
+- 两家路网失败的用户侧文案：代码 MainActivity.planRoadRoute 在 fLat==null 时 setPreview/applyRoute 直线并 setStatus("沿道路规划失败（高德 / OSRM 均失败：" + fErr + "），已按直线连点")，经 flashStatus（胶囊 3 秒）+ showHint（底部轻提示 2.2 秒）呈现；离线代理/iptables 实测因模拟器环境干扰未稳定捕获瞬时文案，保留为代码级核对，未列为实机复现证据。
