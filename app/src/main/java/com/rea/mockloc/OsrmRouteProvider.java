@@ -45,35 +45,81 @@ public final class OsrmRouteProvider implements RouteProvider {
 
     @Override
     public RouteResult plan(int profile, double[] lats, double[] lngs) {
+        int n = Math.min(lats == null ? 0 : lats.length, lngs == null ? 0 : lngs.length);
+        if (n < 2) {
+            return new RouteResult(null, null, "straight", "途经点不足");
+        }
         int p = Math.max(0, Math.min(PROFILES.length - 1, profile));
+        // 1.9.27：长轨迹抽稀后最多 48 个锚点；OSRM 一次塞 48 个途经点会被公共服务器绕出上千公里，
+        // 改为每批最多 17 条腿（18 个点）分批请求再拼接，和驾车高德的批量一致。
+        final int chunkLegs = 17;
+        java.util.List<double[]> all = new java.util.ArrayList<>();
+        for (int from = 0; from < n - 1; from += chunkLegs) {
+            int to = Math.min(n - 1, from + chunkLegs);
+            String url = buildUrl(p, lats, lngs, from, to);
+            String error = null;
+            double[][] r = null;
+            for (int attempt = 0; attempt < 2; attempt++) {
+                if (attempt > 0) {
+                    try {
+                        Thread.sleep(1200);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+                try {
+                    r = fetch(url);
+                    break;
+                } catch (Throwable t) {
+                    error = t.getClass().getSimpleName() + ": " + t.getMessage();
+                }
+            }
+            if (r == null) {
+                return new RouteResult(null, null, "straight", error);
+            }
+            appendDedup(all, r[0], r[1]);
+            if (to < n - 1) {
+                try { Thread.sleep(250); } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        if (all.size() < 2) {
+            return new RouteResult(null, null, "straight", "无路线");
+        }
+        double[] outLat = new double[all.size()];
+        double[] outLng = new double[all.size()];
+        for (int i = 0; i < all.size(); i++) {
+            outLat[i] = all.get(i)[0];
+            outLng[i] = all.get(i)[1];
+        }
+        return new RouteResult(outLat, outLng, "osrm", null);
+    }
+
+    private String buildUrl(int p, double[] lats, double[] lngs, int from, int to) {
         StringBuilder sb = new StringBuilder(base).append(PROFILES[p]).append('/');
-        for (int i = 0; i < lats.length; i++) {
-            if (i > 0) {
+        for (int i = from; i <= to; i++) {
+            if (i > from) {
                 sb.append(';');
             }
             sb.append(String.format(Locale.US, "%.6f,%.6f", lngs[i], lats[i]));
         }
         sb.append("?overview=full&geometries=geojson&steps=false");
-        String url = sb.toString();
+        return sb.toString();
+    }
 
-        String error = null;
-        for (int attempt = 0; attempt < 2; attempt++) {
-            if (attempt > 0) {
-                try {
-                    Thread.sleep(1500);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    break;
+    private static void appendDedup(java.util.List<double[]> dst, double[] lats, double[] lngs) {
+        for (int i = 0; i < lats.length; i++) {
+            if (!dst.isEmpty()) {
+                double[] last = dst.get(dst.size() - 1);
+                if (Math.abs(last[0] - lats[i]) < 1e-9 && Math.abs(last[1] - lngs[i]) < 1e-9) {
+                    continue;
                 }
             }
-            try {
-                double[][] r = fetch(url);
-                return new RouteResult(r[0], r[1], "osrm", null);
-            } catch (Throwable t) {
-                error = t.getClass().getSimpleName() + ": " + t.getMessage();
-            }
+            dst.add(new double[]{lats[i], lngs[i]});
         }
-        return new RouteResult(null, null, "straight", error);
     }
 
     private static double[][] fetch(String url) throws Exception {

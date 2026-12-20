@@ -375,10 +375,18 @@
   }
 
   // ---------------------------------------------------------------- 路线预览（GCJ-02）
+  /** 1.9.27：有规划折线时隐藏草稿直连蓝线（编号圆点保留），否则草稿直连蓝线和真实路网折线叠在一起，
+   *  看起来像路线斜穿街区/不沿道路走。 */
+  function hideDraftLine() {
+    if (line) { map.removeLayer(line); line = null; }
+  }
+
   /** arr = [[lat,lng],...]：画出路网折线 + 起/终标记，并缩放到整条路线 */
   function setPreviewPath(arr) {
     if (!map || !arr || arr.length < 2) return;
     map.invalidateSize();
+    hideDraftLine();
+    clearGhostPath();
     if (previewLine) { map.removeLayer(previewLine); }
     for (var i = 0; i < previewMarkers.length; i++) map.removeLayer(previewMarkers[i]);
     previewMarkers = [];
@@ -399,6 +407,7 @@
   // 1.9.21：路线运行中切回「定位」段时，留一条半透明虚线示意的路线，避免只剩胶囊进度让人以为停了
   var ghostLine = null;
   function setGhostPath(arr) {
+    hideDraftLine();
     clearGhostPath();
     if (!map || !arr || arr.length < 2) return;
     ghostLine = L.polyline(arr, { color: '#2563EB', weight: 4, opacity: 0.38, dashArray: '8 8', interactive: false }).addTo(map);

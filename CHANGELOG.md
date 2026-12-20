@@ -1,6 +1,24 @@
 # 定位模拟器 CHANGELOG（自研版）
 
-本文件合并 1.9.21 / 1.9.22 / 1.9.23 / 1.9.24 / 1.9.25 / 1.9.26 六个版本的更新说明、完整校验值与回滚归档信息。早期版本见 1.9.20 及以前的历史记录。
+本文件合并 1.9.21 / 1.9.22 / 1.9.23 / 1.9.24 / 1.9.25 / 1.9.26 / 1.9.27 七个版本的更新说明、完整校验值与回滚归档信息。早期版本见 1.9.20 及以前的历史记录。
+
+## 1.9.27（versionCode 44，2026-12-20）
+
+按真机实测反馈「路线模拟不是按照城市道路走的」「模拟行驶还是改成以前按照道路行走，但是界面按照现在的」「所有的都按照路网行驶，用真机测」：所有路线来源一律先规划真实路网再沿路网行驶，取消「长轨迹原样模拟」旁路；界面保持 1.9.26 现版；修掉草稿直连蓝线叠在路网折线上导致看似斜穿街区的显示问题。授权体系与草稿格式兼容，可覆盖安装。
+
+- **所有路线统一沿路网**：`MainActivity.doStartRoute` 删除 `routeFromFile && routePoints.size() > 8` 的「长轨迹原样模拟」旁路，手动、收藏、导入 GPX/KML 长轨迹全部走 `planRoadRoute`；`cbSnapRoad` 固定勾选并禁用切换，`refreshRouteChips` 固定显示「✓ 沿道路」与「长轨迹沿道路规划 · 自动抽稀关键点」「去程/回程分别沿道路规划 · 不逆行」；`saveRouteUiPrefs`/监听写 `route_snap_v1927/v1926/v1925/v1921=1`；收藏载入强制 `setChecked(true)`。
+- **长轨迹抽稀与回程保护**：新增 `RouteSimplify.java`（误差最大线段优先分裂的 Douglas-Peucker 变体），驾车最多 48 个关键锚点、步行/骑行最多 13 个；`planLeg`/`screenRoad` 记录 `RoutePlan: simplify N -> K anchors`。`planRoadRoute` 对回程做异常保护：回程长度 > 去程×1.6+3000 m 时改用 `RouteSimplify.simplify(rawWgs, 4)` 再取 2 个关键锚点倒序重规划（`RoutePlan: return detour ...`），避免倒序高速锚点被当成掉头口绕出数倍里程。
+- **路网请求分批与重试**：`AmapRouteProvider` 驾车每批最多 18 点/16 途经点、批间 300 ms、单批失败退避 700 ms 重试一次；`OsrmRouteProvider` 每批 ≤17 条腿（18 点），失败 1200 ms 重试一次，避免长轨迹一次性塞爆接口。
+- **吸附质检区分长短路线**：`RouteQuality` 新增 `LONG_TRACK_MAX_SNAP_METERS=2000.0` 与 `check(..., double maxSnapLimit)`；`rawWgs[0].length > 8 || routeFromFile` 的长轨迹用 2000 m 上限，普通 ≤8 点手动/收藏仍用 200 m；>60 m 仍给「途经点最大吸附偏移约 X m」提示，两家失败仍回退直线并在状态里写明原因。
+- **修复「斜穿街区」显示叠线**：`map.html` 新增 `hideDraftLine()`，`setPreviewPath` 调 `hideDraftLine(); clearGhostPath();`，`setGhostPath` 调 `hideDraftLine();`；规划成功画出路网折线时隐藏草稿直连线，保留编号圆点与起终标记，停止/清空后恢复草稿线。
+- **版本与单测**：`AndroidManifest.xml` versionCode 44 / versionName 1.9.27；`GpxRoute` 导出 creator 改为 `REA MockLoc 1.9.27`。GPX 边界单测同步 creator 后 13/13 通过；`RouteQuality` 单测（中间点距折线 706 m）默认 200 m 判 false、长轨迹 2000 m 判 true；抽稀 JVM 小测 L 形 5000→4、圆环 3000→48、重复点 1000→2、3 点共线→2 通过。
+- **真机验证（OPPO PHM110 / Android 15 / serial 995a270f）**：
+  - 旧 19 点跨城草稿升级覆盖保留，显示「已选路线 · 19 个点」「✓ 沿道路」「去程/回程分别沿道路规划 · 不逆行」；开始后高德去程 `route=1044205m maxSnap=504m(第13点)`、回程 `route=1092076m maxSnap=504m(第7点)`，长轨迹 `limit=2000m longTrack=true ok=true`，运行「剩余 2136.2/2136.3 km」；放大检查草稿直连线已隐藏、蓝线贴 G75/G42 等道路。
+  - 导入 3745 点成都→资阳→内江→重庆沿路 GPX：`simplify 3745 -> 48 anchors mode=0`；去程缓存 344,589 m、maxSnap 47 m；回程全量倒序 1,406,048 m 判异常（`return detour ... replan with fewer anchors`），4 锚点重规划 383,021 m、maxSnap 0 m；运行「剩余 727.2/727.3 km」，蓝线沿真实道路。
+  - 该 3745 点路线保存为测试收藏，路线收藏页载入后回显「✓ 沿道路」，开始后同样 3745→48 抽稀、总运行 727.3 km；测完已删除测试收藏，收藏恢复位置 3 / 路线 0。
+  - 清空后手动点 3 个途经点（成都东北→资阳→内江方向），开始后高德去程 205,937 m、回程 196,711 m、maxSnap 133 m（≤200 m 常规阈值），`longTrack=false ok=true`，运行「剩余 402.4/401.7 km」；放大蓝线贴 G76/G5013 道路，`dumpsys location` 确认模拟点坐标前移、bearing 由 50.6° 变为 29.9°。
+- **已知取舍**：回程兜底只在倒序全量回程异常绕远时触发，兜底回程走 4/2 个关键锚点，不保证逐点复刻去程拐点，可能走不同高速走廊（仍为合法路网、不逆行）；长轨迹 2000 m 吸附上限仅限 >8 点或导入轨迹；乡村路网本身绕行仍在（RouteQuality 异常质检、>60m 提示、失败回退直线并写明原因保留）；本轮 OPPO 真机只复测汽车模式的旧 19 点草稿、3745 点 GPX、收藏、手动 3 点，步行/骑行与 >30 分钟长跑、后台查杀、深色/多语言/分屏未回归；离线覆盖 chip 仍统计当前视野 10–15 级。
+- **草稿兼容**：草稿仍为 `files/route_draft.txt`（`gcj|wgs[;m|file];lat,lng;…`，上限 5000 点 / 8 MB），1.9.24–1.9.26 的旧草稿含无标记旧格式继续按 1.9.26 规则识别；区别只是启动时一律重新按路网规划，不再原样直连。测试后 OPPO 当前草稿为手动 3 点路线。
 
 ## 1.9.26（versionCode 43，2026-12-20）
 
@@ -80,15 +98,18 @@
 | 1.9.24 | 41 | 6,374,968 | `763528A9735A048684A94F2FB4071D2BB8DE9B28689B04B1CE9183F5FCEE083B` | 6,211,940 | 5,709 |
 | 1.9.25 | 42 | 6,379,064 | `61767D4C6069BD3C85B0239442FEAC33AC700616A9F4A10E8572963E63D2B929` | 6,214,535 | 7,197 |
 | 1.9.26 | 43 | 6,379,064 | `9CAFFDDB1A7E02F4CE92F5B2A8B09E387EDB43AECFC04CB9F76A573A6346ABF6` | 6,214,222 | 5,860 |
+| 1.9.27 | 44 | 6,379,064 | `5F89F84051AD7B6FF233C308FBFDC8A201BA0341F523DDD0494E51483D066F19` | 6,217,111 | 7,779 |
 
-- 签名证书 SHA-256（1.9.20–1.9.26 全部一致）：`1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64`（DN `CN=FakeLocationRebuild`）。
+- 签名证书 SHA-256（1.9.20–1.9.27 全部一致）：`1EE23B9082E9F6D908291E79FFD0A94568B298274A1BEE5DEB48163AB78A1B64`（DN `CN=FakeLocationRebuild`）。
 - 1.9.23 ZIP SHA-256：`3424FAEB161482F26A0869D99F7995B41AE5BE790EB1641AA72186D5F90B0A0B`；1.9.23 更新说明 SHA-256：`C9FA37A4539F4959AE6C2E51DBF140BDFBF7FBF557FEF986E44B2A870333CA76`。
 - 1.9.24 ZIP SHA-256：`D487F0B41C0FFAFDC61A5C32735D39ECB14D14479799EBA75CFB1DFA08D213E7`；1.9.24 更新说明 SHA-256：`61B9462E9F620BB696BC065671DC8771995F28E9C8C9D0CA1F79EC4C023FB945`。
 - 1.9.25 ZIP SHA-256：`3479E68B01954F8143A2B6DA79642A18C776D3351BD4A6B4608AC76F81A4858E`；1.9.25 更新说明 SHA-256：`71F7062D2429791C72676D64DE89EFE9EF3271EAA27ECB4C4B7250EC4FFA12AF`。
 - 1.9.26 ZIP SHA-256：`A4705649D01D94A93EA977231396D9B8CC624F481B664DEE75D1738B9A8546F4`；1.9.26 更新说明 SHA-256：`DC01027230B4037BD89BF7680D90A11B56D2780DFAAD0AFF88D91CDF729201F7`。
-- 归档位置：`E:\C盘搬家\用户文件夹\Desktop\定位模拟器合集\`（1.9.20–1.9.26 的 APK、ZIP、更新说明均保留）。
+- 1.9.27 ZIP SHA-256：`5EC7B5C0026A37BAE27672FD1C7C076A21DE19B7B5A3E8AF264B7E77F3B52786`；1.9.27 更新说明 SHA-256：`4C7A10C59DA2B1754D4420FCA55DFEC55014C0E65CBC2D897C7331A05B3A87F3`。
+- 1.9.27 APK 内 classes.dex SHA-256：`0C02660496FB9F888EE27D4C4D20B03987DF56383C9266B8077BBCDB74535F16`；校验构建日志显示完整性自洽。
+- 归档位置：`E:\C盘搬家\用户文件夹\Desktop\定位模拟器合集\`（1.9.20–1.9.27 的 APK、ZIP、更新说明均保留；上一版 1.9.26 回滚包为 `定位模拟器-1.9.26.apk`，SHA-256 `9CAFFDDB1A7E02F4CE92F5B2A8B09E387EDB43AECFC04CB9F76A573A6346ABF6`）。
 - 注意：工程 `dist\定位模拟器-1.9.21.apk` 曾遗留另一份 6,374,968 字节的未归档构建（SHA-256 `8D3E4D9B...`）；回滚请以上表合集目录里的 1.9.21 规范包（`F458E421...`）为准。
-- GitHub Release 按用户要求只保留最新版（v1.9.26）；历史回滚包（含 1.9.25）在本地合集目录，不随 GitHub 删除。
+- GitHub Release 按用户要求只保留最新版（v1.9.27）；历史回滚包（含 1.9.25、1.9.26）在本地合集目录，不随 GitHub 删除。
 
 ## 回滚说明
 

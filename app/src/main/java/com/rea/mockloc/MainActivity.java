@@ -128,8 +128,11 @@ public class MainActivity extends Activity {
     private final List<double[]> routePoints = new ArrayList<double[]>();
     /** routePoints 是否为 GCJ-02（高德图层选的）；false = WGS84（全球图层选的） */
     private boolean routeGcj = true;
-    /** 1.9.24：当前路线是否来自 GPX/KML 导入（长轨迹 >8 点时按原轨迹模拟，不走路网规划） */
+    /** 1.9.24：当前路线是否来自 GPX/KML 导入（仅用于草稿 file 标记 / 起点终点精简显示；1.9.27 起长轨迹也一律沿道路规划） */
     private boolean routeFromFile = false;
+    /** 1.9.27：长轨迹沿道路规划前的关键锚点上限（驾车每段 18 点分批、每批 16 个途经点；步行/骑行逐段请求，控制在 13 点内） */
+    private static final int ROUTE_ANCHORS_DRIVE = 48;
+    private static final int ROUTE_ANCHORS_WALK_BIKE = 13;
     private boolean pendingRouteStart = false;
     /** OSRM 规划进行中：期间服务尚未 running，轮询不能提前解绑 */
     private boolean routePlanning = false;
@@ -419,8 +422,9 @@ public class MainActivity extends Activity {
         } else {
             etSpeed.setText(ROUTE_SPEED_DEFAULTS[Math.max(0, Math.min(ROUTE_SPEED_DEFAULTS.length - 1, savedRouteMode))]);
         }
-        // 1.9.26：用户要求模拟行驶回到「沿道路行走」；新 key 默认 1，覆盖升级后一次归位到沿道路（仍可手动切直线连点并记忆）
-        cbSnapRoad.setChecked(Prefs.getInt(this, "route_snap_v1926", 1) == 1);
+        // 1.9.27：所有路线（手动 / 收藏 / 导入 GPX·KML 长轨迹）一律沿真实路网行驶；开关固定勾选，不再记忆关闭状态
+        cbSnapRoad.setChecked(true);
+        cbSnapRoad.setEnabled(false);
         // 1.9.9：折返次数仅在「往返」模式显示
         spRouteLoop.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -438,9 +442,11 @@ public class MainActivity extends Activity {
             @Override
             public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
                 // 1.9.25：切换「沿道路 / 直线连点」立即落盘（以前只在 onPause 才存，强杀/崩溃会回到旧状态）
-                Prefs.saveInt(MainActivity.this, "route_snap_v1926", isChecked ? 1 : 0);
-                Prefs.saveInt(MainActivity.this, "route_snap_v1925", isChecked ? 1 : 0);
-                Prefs.saveInt(MainActivity.this, "route_snap_v1921", isChecked ? 1 : 0);
+                // 1.9.27：固定沿道路规划，三个旧 key 一律写 1（保留 key 兼容旧版本回滚）
+                Prefs.saveInt(MainActivity.this, "route_snap_v1927", 1);
+                Prefs.saveInt(MainActivity.this, "route_snap_v1926", 1);
+                Prefs.saveInt(MainActivity.this, "route_snap_v1925", 1);
+                Prefs.saveInt(MainActivity.this, "route_snap_v1921", 1);
                 updateLoopUi(spRouteLoop.getSelectedItemPosition());
             }
         });
@@ -872,9 +878,10 @@ public class MainActivity extends Activity {
             }
             Prefs.saveInt(this, "route_mode_v1921", spRouteMode.getSelectedItemPosition());
             Prefs.saveInt(this, "route_loop_v1921", spRouteLoop.getSelectedItemPosition());
-            Prefs.saveInt(this, "route_snap_v1921", cbSnapRoad.isChecked() ? 1 : 0);
-            Prefs.saveInt(this, "route_snap_v1925", cbSnapRoad.isChecked() ? 1 : 0);
-            Prefs.saveInt(this, "route_snap_v1926", cbSnapRoad.isChecked() ? 1 : 0);
+            Prefs.saveInt(this, "route_snap_v1921", 1);
+            Prefs.saveInt(this, "route_snap_v1925", 1);
+            Prefs.saveInt(this, "route_snap_v1926", 1);
+            Prefs.saveInt(this, "route_snap_v1927", 1);
             String v = etSpeed.getText() == null ? "" : etSpeed.getText().toString().trim();
             if (v.length() > 0) {
                 Prefs.saveString(this, "route_speed_v1921", v);
@@ -1209,7 +1216,7 @@ public class MainActivity extends Activity {
             }
         }
         updateLoopUi(spRouteLoop.getSelectedItemPosition());
-        cbSnapRoad.setChecked((int) parseDouble(p[4], 0) == 1);
+        cbSnapRoad.setChecked(true); // 1.9.27：固定沿道路规划，旧收藏里的直线偏好不再生效
         saveRouteDraft(); // 1.9.20：载入的收藏路线也当成当前草稿
         updateRouteInfo();
         setStatus("已载入路线：" + p[0] + "（" + routePoints.size() + " 个点）");
@@ -1485,22 +1492,9 @@ public class MainActivity extends Activity {
         }
         int mode = spRouteMode.getSelectedItemPosition();
         String modeName = ROUTE_MODE_NAMES[Math.max(0, Math.min(ROUTE_MODE_NAMES.length - 1, mode))];
-        if (cbSnapRoad != null && cbSnapRoad.isChecked()) {
-            // 1.9.22：GPX/KML 长轨迹本身就是轨迹，不拿去逐点请求路网规划（上千个点会把请求撑爆）；
-            // 1.9.24：只有导入文件的长轨迹才跳过路网规划，手动加超过 8 个点仍按所选方式规划。
-            if (routeFromFile && routePoints.size() > 8) {
-                double[][] wgsT = routePointsWgs84();
-                setPreview(wgsT[0], wgsT[1], modeName + "·原轨迹");
-                applyRoute(wgsT[0], wgsT[1], modeName + "·长轨迹", false, 0);
-                showHint("长轨迹按原轨迹点依次模拟，不再重新沿道路规划");
-                return;
-            }
-            planRoadRoute(mode, modeName);
-            return;
-        }
-        double[][] wgs = routePointsWgs84();
-        setPreview(wgs[0], wgs[1], modeName + "·直线");
-        applyRoute(wgs[0], wgs[1], modeName, false, 0);
+        // 1.9.27：所有路线（手动 / 收藏 / 导入 GPX·KML 长轨迹）一律沿真实路网规划；
+        // 不再有「长轨迹原样模拟」或手动切「直线连点」的旁路（两家路网都失败时由 planRoadRoute 提示原因并临时回退）。
+        planRoadRoute(mode, modeName);
     }
 
     /** 记住最近一条路线（WGS84）并在主屏地图画出行驶路线 */
@@ -1715,9 +1709,7 @@ public class MainActivity extends Activity {
                 routePoints.clear();
                 routeFromFile = false;
             } else if (!explicitFile && !explicitManual) {
-                // 1.9.26：无标记旧草稿兼容。1.9.22/1.9.23 的导入轨迹没有 file 标记，但 1.9.24/1.9.25 允许手动加超过 8 个点，
-                // 也写无标记草稿；以前把 9–200 点一律判成长轨迹原样模拟，导致手动多点重开后不再按道路规划。
-                // 现在 ≤200 点按手动路线恢复（沿道路重新规划），超过 200 点才按导入长轨迹原样恢复，并顺手补写规范标记。
+                // 1.9.26：手动路线草稿写 m、导入轨迹写 file；1.9.27 起两者都走沿道路规划，标记只用于恢复显示与精简节点
                 routeFromFile = routePoints.size() > 200;
                 saveRouteDraft();
             }
@@ -1942,7 +1934,8 @@ public class MainActivity extends Activity {
             box.setVisibility(loopPos == MockService.LOOP_PINGPONG ? View.VISIBLE : View.GONE);
         }
         if (hint != null) {
-            boolean road = cbSnapRoad != null && cbSnapRoad.isChecked();
+            // 1.9.27：所有路线固定沿道路规划
+            boolean road = true;
             if (loopPos == MockService.LOOP_PINGPONG) {
                 int n = readFoldCount();
                 if (road) {
@@ -2078,17 +2071,30 @@ public class MainActivity extends Activity {
      * 拼成一条闭环折线交给服务正向推进——回程不会沿去程折线倒放，不逆行。
      */
     private void planRoadRoute(final int mode, final String modeName) {
-        setStatus("正在沿道路规划（" + modeName + "）…");
         routePlanning = true;
-        final double[][] wgs = routePointsWgs84();
+        final double[][] rawWgs = routePointsWgs84();
+        // 1.9.27：长轨迹（最多 5000 点）先抽稀成关键锚点，再交给路网规划，避免逐点请求把接口撑爆。
+        // 驾车最多 48 个锚点 → AmapRouteProvider 每 18 点一批（16 个途经点）分 3 批请求；
+        // 步行/骑行高德不支持途经点，控制在 13 个锚点（最多 12 段）。
+        final int maxAnchors = mode == 0 ? ROUTE_ANCHORS_DRIVE : ROUTE_ANCHORS_WALK_BIKE;
+        final double[][] wgs = RouteSimplify.simplify(rawWgs[0], rawWgs[1], maxAnchors);
+        final boolean simplified = wgs[0].length < rawWgs[0].length;
+        if (simplified) {
+            android.util.Log.d("RoutePlan", "simplify " + rawWgs[0].length + " -> " + wgs[0].length
+                    + " anchors mode=" + mode);
+        }
+        setStatus(simplified
+                ? "正在沿道路规划（" + modeName + "，长轨迹 " + rawWgs[0].length + " 点抽稀为 " + wgs[0].length + " 个关键点）…"
+                : "正在沿道路规划（" + modeName + "）…");
         final int loop = spRouteLoop.getSelectedItemPosition();
         final boolean needLoop = loop != MockService.LOOP_ONCE;
+        final boolean longTrack = rawWgs[0].length > 8 || routeFromFile;
         final String amapKey = amapKey();
         final String server = currentRouteServer();
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final RouteProvider.RouteResult fwd = planLeg(mode, wgs[0], wgs[1], amapKey, server);
+                final RouteProvider.RouteResult fwd = planLeg(mode, wgs[0], wgs[1], amapKey, server, longTrack);
                 final boolean fwdOk = fwd != null && fwd.ok();
                 final double fwdSnap = fwdOk
                         ? RouteQuality.check(wgs[0], wgs[1], fwd.lats, fwd.lngs).maxSnap : 0;
@@ -2107,7 +2113,40 @@ public class MainActivity extends Activity {
                         rLat[i] = wgs[0][n - 1 - i];
                         rLng[i] = wgs[1][n - 1 - i];
                     }
-                    ret = planLeg(mode, rLat, rLng, amapKey, server);
+                    final double fwdLen = polylineLength(fwd.lats, fwd.lngs);
+                    ret = planLeg(mode, rLat, rLng, amapKey, server, longTrack);
+                    if (ret != null && ret.ok()) {
+                        double retLen = polylineLength(ret.lats, ret.lngs);
+                        // 1.9.27：长轨迹抽稀后的锚点常落在同向车道/高速上，倒序逐点请求会被高德/OSRM 判成
+                        // 一个个掉头口，回程绕出 4 倍以上（实测成都→重庆 344km 回程变 1406km）。
+                        // 回程明显异常时改用 4 个 / 2 个关键锚点重新规划，仍是按道路走的合法回程。
+                        if (retLen > fwdLen * 1.6 + 3000) {
+                            android.util.Log.d("RoutePlan", String.format(java.util.Locale.US,
+                                    "return detour %.0fm vs fwd %.0fm, replan with fewer anchors", retLen, fwdLen));
+                            for (int k : new int[]{4, 2}) {
+                                double[][] key = RouteSimplify.simplify(rawWgs[0], rawWgs[1], k);
+                                int kn = key[0].length;
+                                double[] kLat = new double[kn];
+                                double[] kLng = new double[kn];
+                                for (int i = 0; i < kn; i++) {
+                                    kLat[i] = key[0][kn - 1 - i];
+                                    kLng[i] = key[1][kn - 1 - i];
+                                }
+                                RouteProvider.RouteResult alt = planLeg(mode, kLat, kLng, amapKey, server, longTrack);
+                                if (alt != null && alt.ok()) {
+                                    double altLen = polylineLength(alt.lats, alt.lngs);
+                                    android.util.Log.d("RoutePlan", String.format(java.util.Locale.US,
+                                            "return replan anchors=%d len=%.0fm", kn, altLen));
+                                    if (altLen <= fwdLen * 1.8 + 3000) {
+                                        ret = alt;
+                                        rLat = kLat;
+                                        rLng = kLng;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (ret != null && ret.ok()) {
                         retSnap = RouteQuality.check(rLat, rLng, ret.lats, ret.lngs).maxSnap;
                         int a = fwd.lats.length;
@@ -2119,7 +2158,7 @@ public class MainActivity extends Activity {
                         System.arraycopy(ret.lats, 1, outLat, a, b - 1);
                         System.arraycopy(ret.lngs, 1, outLng, a, b - 1);
                         closed = true;
-                        split = polylineLength(fwd.lats, fwd.lngs);
+                        split = fwdLen;
                     }
                 }
                 if (!closed && fwdOk) {
@@ -2148,14 +2187,16 @@ public class MainActivity extends Activity {
                             detail = (hit ? "缓存命中的" : "已沿道路规划出的")
                                     + fLat.length + " 个折点路线"
                                     + (fClosed ? "（去程、回程分别规划，不逆行）" : "")
+                                    + (simplified ? "（长轨迹 " + rawWgs[0].length + " 点抽稀为 " + wgs[0].length + " 个关键点）" : "")
                                     + (fMaxSnap > RouteQuality.NOTE_SNAP_METERS
                                     ? String.format(java.util.Locale.US, "（途经点最大吸附偏移约 %.0f m）", fMaxSnap) : "");
                             updateRouteCacheInfo();
                         } else {
-                            setPreview(wgs[0], wgs[1], modeName + "·直线");
-                            applyRoute(wgs[0], wgs[1], modeName + "·直线", false, 0);
+                            // 两家路网都失败才临时回退：按原始途经点直线连点，并明确说明原因
+                            setPreview(rawWgs[0], rawWgs[1], modeName + "·直线");
+                            applyRoute(rawWgs[0], rawWgs[1], modeName + "·直线回退", false, 0);
                             String who = (amapKey != null && !amapKey.isEmpty()) ? "高德 / OSRM 均失败" : "OSRM";
-                            detail = "沿道路规划失败（" + who + "：" + fErr + "），已按直线连点";
+                            detail = "沿道路规划失败（" + who + "：" + fErr + "），已临时按原轨迹直线连点";
                         }
                         // 1.9.2：开始路线模拟后不再自动跳到地图预览，直接留在主界面
                         setStatus((lastRunning ? "已开始路线模拟：" : "") + detail);
@@ -2168,17 +2209,25 @@ public class MainActivity extends Activity {
     /** 单段路线规划：高德优先（有 Key），失败回退 OSRM；两种都把结果写进本机路线缓存。
      *  1.9.22：拿到折线后统一做 RouteQuality 质检（吸附过远 / 比直线还短 → 判失败），再回退下一家或改直线。 */
     private RouteProvider.RouteResult planLeg(int mode, double[] lats, double[] lngs,
-                                              String amapKey, String server) {
+                                              String amapKey, String server, boolean longTrack) {
         RouteProvider.RouteResult r = null;
         if (amapKey != null && !amapKey.isEmpty()) {
             AmapRouteProvider amap = new AmapRouteProvider(amapKey);
             CachedRouteProvider cp = new CachedRouteProvider(routeCacheDir(), amap, "amap");
-            r = screenRoad(cp.plan(mode, lats, lngs), lats, lngs);
+            r = screenRoad(cp.plan(mode, lats, lngs), lats, lngs, longTrack);
+            if (r == null || !r.ok()) {
+                android.util.Log.d("RoutePlan", "amap leg failed: "
+                        + (r == null ? "null" : r.error));
+            }
         }
         if (r == null || !r.ok()) {
             OsrmRouteProvider osrm = new OsrmRouteProvider(server);
             CachedRouteProvider cp = new CachedRouteProvider(routeCacheDir(), osrm, osrm.getBase());
-            RouteProvider.RouteResult r2 = screenRoad(cp.plan(mode, lats, lngs), lats, lngs);
+            RouteProvider.RouteResult r2 = screenRoad(cp.plan(mode, lats, lngs), lats, lngs, longTrack);
+            if (r2 == null || !r2.ok()) {
+                android.util.Log.d("RoutePlan", "osrm leg failed: "
+                        + (r2 == null ? "null" : r2.error));
+            }
             if (r2 != null && r2.ok()) {
                 return r2;
             }
@@ -2200,15 +2249,16 @@ public class MainActivity extends Activity {
 
     /** 1.9.22：沿道路质检。不合格时改成失败结果并保留原因，交给上层继续回退或按直线连点。 */
     private RouteProvider.RouteResult screenRoad(RouteProvider.RouteResult r,
-                                                 double[] lats, double[] lngs) {
+                                                 double[] lats, double[] lngs, boolean longTrack) {
         if (r == null || !r.ok()) {
             return r;
         }
-        RouteQuality.Check ck = RouteQuality.check(lats, lngs, r.lats, r.lngs);
+        double limit = longTrack ? RouteQuality.LONG_TRACK_MAX_SNAP_METERS : RouteQuality.MAX_SNAP_METERS;
+        RouteQuality.Check ck = RouteQuality.check(lats, lngs, r.lats, r.lngs, limit);
         android.util.Log.d("RouteQuality", String.format(java.util.Locale.US,
-                "source=%s route=%.0fm straight=%.0fm maxSnap=%.0fm(第%d点) ok=%s %s",
-                r.source, ck.routeLen, ck.straightLen, ck.maxSnap, ck.worstIndex + 1,
-                String.valueOf(ck.ok), ck.reason == null ? "" : ck.reason));
+                "source=%s route=%.0fm straight=%.0fm maxSnap=%.0fm(第%d点) limit=%.0fm longTrack=%s ok=%s %s",
+                r.source, ck.routeLen, ck.straightLen, ck.maxSnap, ck.worstIndex + 1, limit,
+                String.valueOf(longTrack), String.valueOf(ck.ok), ck.reason == null ? "" : ck.reason));
         if (ck.ok) {
             return r;
         }
@@ -3336,8 +3386,8 @@ public class MainActivity extends Activity {
         chipRouteSnap.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                cbSnapRoad.setChecked(!cbSnapRoad.isChecked());
-                refreshRouteChips();
+                // 1.9.27：固定沿道路规划，不再切「直线连点」
+                showHint("所有路线都按真实路网规划；高德 / OSRM 都失败时会提示原因并临时回退直线");
             }
         });
         chipRouteLoop.setOnClickListener(new View.OnClickListener() {
@@ -4033,13 +4083,13 @@ public class MainActivity extends Activity {
         chipRouteMode.setText(ROUTE_MODE_NAMES[Math.max(0, Math.min(2, mode))] + " · " + speed + " km/h");
 
         boolean longTrack = routeFromFile && n > 8;
-        boolean snap = cbSnapRoad != null && cbSnapRoad.isChecked() && !longTrack;
-        chipRouteSnap.setText(longTrack ? "轨迹原样" : (snap ? "✓ 沿道路" : "直线连点"));
-        chipRouteSnap.setBackgroundResource(snap ? R.drawable.ui_bg_chip_blue : R.drawable.ui_bg_chip_slate);
-        chipRouteSnap.setTextColor(snap ? 0xFF1D4ED8 : 0xFF475569);
+        // 1.9.27：所有路线固定沿道路规划（含导入长轨迹），不再出现「轨迹原样」旁路
+        chipRouteSnap.setText("✓ 沿道路");
+        chipRouteSnap.setBackgroundResource(R.drawable.ui_bg_chip_blue);
+        chipRouteSnap.setTextColor(0xFF1D4ED8);
         if (tvRouteSub != null) {
-            tvRouteSub.setText(longTrack ? "长轨迹原样模拟 · 不重新规划道路"
-                    : (snap ? "去程/回程分别沿道路规划 · 不逆行" : "直线连点 · 不规划道路"));
+            tvRouteSub.setText(longTrack ? "长轨迹沿道路规划 · 自动抽稀关键点"
+                    : "去程/回程分别沿道路规划 · 不逆行");
         }
 
         int loop = spRouteLoop == null ? 0 : spRouteLoop.getSelectedItemPosition();

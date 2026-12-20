@@ -202,3 +202,39 @@ versionCode 40 / versionName 1.9.23；签名证书 SHA-256 1ee23b9082e9f6d908291
   定位模拟器-1.9.26-APK压缩包.zip 6,214,222 B，SHA-256 A4705649D01D94A93EA977231396D9B8CC624F481B664DEE75D1738B9A8546F4（内含 APK + 更新说明）。
 - 1.9.20–1.9.25 的 APK / ZIP / 更新说明继续保留在合集目录，可回滚。
 - 证据截图：D:\REA\work\v1926_route.png、v1926_run1.png、v1926_run2.png、v1926_default2.png、v1926_file10.png。
+
+十一、1.9.27 所有路线统一按真实路网行驶并真机复验（2026-12-20）
+
+需求/反馈：用户先反馈「刚才实测了，路线模拟不是按照城市道路来走的用模拟器测试看看」，要求「模拟行驶还是改成以前按照道路行走，但是界面按照现在的」，随后明确「所有的都按照路网行驶，用真机测」。
+
+1) 改动
+- 新增 RouteSimplify.java：误差最大线段优先分裂的 Douglas-Peucker 变体，驾车最多保留 48 个关键锚点、步行/骑行最多 13 个（ROUTE_ANCHORS_DRIVE=48、ROUTE_ANCHORS_WALK_BIKE=13）；误差小于 0.5 m 停止。
+- MainActivity.java：doStartRoute 删除 routeFromFile && routePoints.size()>8 的「长轨迹原样模拟」旁路，手动、收藏、导入 GPX/KML 全部走 planRoadRoute；planRoadRoute 先 simplify 再请求高德/OSRM，记录 RoutePlan: simplify N -> K anchors；回程异常保护（return > fwd*1.6+3000 m 时改用 simplify(rawWgs,4) 的 4 个关键锚点、必要时 2 个锚点倒序重规划）；planLeg/screenRoad 增加 longTrack 参数（rawWgs[0].length>8 || routeFromFile），长轨迹用 RouteQuality.LONG_TRACK_MAX_SNAP_METERS=2000 m，普通 ≤8 点仍 200 m；cbSnapRoad 固定勾选禁用切换，refreshRouteChips 固定「✓ 沿道路」「长轨迹沿道路规划 · 自动抽稀关键点」「去程/回程分别沿道路规划 · 不逆行」，收藏加载强制 setChecked(true)；prefs 统一写 route_snap_v1927/v1926/v1925/v1921=1；记录 RoutePlan: amap/osrm leg failed 日志。
+- RouteQuality.java：新增 LONG_TRACK_MAX_SNAP_METERS=2000.0 与 check(..., maxSnapLimit) 重载；保留 >60 m 提示、MIN_LENGTH_RATIO=0.95 与失败原因。
+- AmapRouteProvider.java：驾车分批（每批 18 点 / 16 途经点，即 chunkLegs=17），批间 sleep 300 ms，单批失败退避 700 ms 重试一次；步行/骑行保持原实现。
+- OsrmRouteProvider.java：每批 ≤17 条腿（18 点）分批请求拼接（buildUrl/appendDedup），失败退避 1200 ms 重试一次。
+- map.html：新增 hideDraftLine()，setPreviewPath 调用 hideDraftLine(); clearGhostPath();，setGhostPath 调用 hideDraftLine();，避免草稿直连蓝线与真实路网折线叠在一起造成「斜穿田野/街区」的假象；保留编号圆点与起终标记。
+- 版本：AndroidManifest.xml versionCode 44 / versionName 1.9.27；GpxRoute.java creator "REA MockLoc 1.9.27"。
+- 构建：dist\定位模拟器-1.9.27.apk 6,379,064 B；classes.dex SHA-256 0C02660496FB9F888EE27D4C4D20B03987DF56383C9266B8077BBCDB74535F16；完整性自洽检查 OK；APK SHA-256 5F89F84051AD7B6FF233C308FBFDC8A201BA0341F523DDD0494E51483D066F19；签名证书 SHA-256 1ee23b9082e9f6d908291e79ffd0a94568b298274a1bee5deb48163ab78a1b64（与 1.9.20–1.9.26 一致）；aapt2 核对 versionCode=44 / versionName=1.9.27。
+
+2) OPPO PHM110 真机验证（Android 15，serial 995a270f，1080×2412，density 480；覆盖安装，激活/收藏/设置保留）
+- 旧 19 点跨城草稿（1.9.25 遗留）：升级后保留，切「模拟路线」显示「已选路线 · 19 个点」「✓ 沿道路」「去程/回程分别沿道路规划 · 不逆行」（o1927_route.png）。首次点击开始因个别点偏离 504 m 超过 200 m 上限，去程高德/OSRM 均失败回退直线运行 767.8 km（o1927_plan.png）；引入 longTrack 2000 m 上限后重建安装，去程 RouteQuality source=cache route=1044205m straight=767828m maxSnap=504m(第13点) limit=2000m longTrack=true ok=true；回程 source=amap route=1092076m straight=767828m maxSnap=504m(第7点) limit=2000m longTrack=true ok=true；运行日志「剩余 2136.2/2136.3 km」约 1068 分钟（o1927_run_a.png）。
+- 放大检查：初版地图上仍有直线蓝线横穿田野，排查确认是草稿直连线叠在路网折线上；hideDraftLine 修复后放大 7 号点附近只见贴 G42/G75 等道路的蓝色折线（o1927_clean_zoom.png），运行 12 秒仍正常（o1927_run_b.png、o1927_clean_full.png）。
+- 导入 3745 点 GPX（cd-cq-road-3745.gpx，成都→资阳→内江→重庆真实高德路网折线，共 3745 点）：抽稀 RoutePlan simplify 3745 -> 48 anchors mode=0；去程 source=cache route=344589m straight=333145m maxSnap=47m(第15点) limit=2000m longTrack=true ok=true。首测回程高德失败落 OSRM 返回 1,477,406 m 异常，运行 1821.9 km（o1927_long_run.png）；加分批重试后高德全量倒序回程 1,406,048 m（RoutePlan: return detour 1406048m vs fwd 344589m, replan with fewer anchors），改用 4 个关键锚点重规划得 RouteQuality source=amap route=383021m straight=300653m maxSnap=0m(第1点) limit=2000m longTrack=true ok=true、return replan anchors=4 len=383021m；最终运行「剩余 727.2/727.3 km」，截图蓝线沿成都→资阳→内江→重庆真实道路（o1927_long_run3.png）。
+- 收藏路线：把该 3745 点路线保存为「路线 1 · 30.662,104.063→29.566,106.548」，收藏路线页显示「汽车 · 3745 个点 · 120 km/h · 沿道路」，载入后启动同样 3745→48 抽稀、总运行 727.3 km；测完已长按删除测试收藏，收藏恢复位置 3 / 路线 0。
+- 手动 3 点路线：停止并清空后在地图点 3 个途经点（约 30.686,104.271；29.994,104.744；内江方向），界面「已添加途经点 ③ · 共 3 个点」「✓ 沿道路」；开始后去程 RouteQuality source=amap route=205937m straight=140340m maxSnap=133m(第3点) limit=200m longTrack=false ok=true；回程 source=amap route=196711m straight=140340m maxSnap=133m(第1点) limit=200m longTrack=false ok=true；运行「剩余 402.4/401.7 km」（o1927_manual3_run.png、o1927_manual3_run2.png）；放大蓝线贴 G76/G5013 道路（o1927_manual3_zoom.png）；dumpsys location 确认模拟点坐标前移至 30.693896,104.268632、bearing 50.6°→29.9°。
+- 说明：测试后 OPPO 草稿为手动 3 点路线，模拟已停止；19 点草稿因导入 3745 点被覆盖；测试收藏已删除，收藏夹位置3/路线0；路线缓存含测试条目。
+
+3) 单测与调试脚本
+- GPX 边界单测：D:\REA\work\gpx_test\TestGpx2.java creator 断言同步为 "REA MockLoc 1.9.27"，用当前 GpxRoute.java 重编运行：RESULT pass=13 fail=0（单双引号、属性乱序、命名空间、trk/rte/wpt 混合、BOM+CRLF、非法坐标、5000/5001 截断、KML、8MB、toGpx 转义）。
+- RouteQuality 单测：D:\REA\work\rq_test\com\rea\mockloc\TestRouteQuality.java（配 MapLayers 距离桩），输入三点 (0,0)、(0.0045,0.0045)、(0.009,0)，输出折线绕开中间点；结果 maxSnap=706.0 m，默认 200 m：defaultOk=false（第 2 个点偏离可通行道路约 706 m（上限 200 m）），长轨迹 2000 m：longOk=true，RQ PASS。
+- RouteSimplify JVM 小测：L 形 5000→4、圆环 3000→48、重复点 1000→2、3 点共线→2。
+- 调试脚本：D:\REA\work\gen_long_gpx.py、debug_amap_chunks.py、debug_osrm_chunks.py、debug_anchor_counts.py、debug_legs.py（验证反向锚点数 k=4/6/8/12/16/24/48 对应高德距离 382,758/436,315/529,856/599,899/688,093/807,133/1,403,762 m，确定 4 锚点回退）。
+
+4) 产物与校验
+- 合集目录 E:\C盘搬家\用户文件夹\Desktop\定位模拟器合集\：
+  定位模拟器-1.9.27.apk 6,379,064 B，SHA-256 5F89F84051AD7B6FF233C308FBFDC8A201BA0341F523DDD0494E51483D066F19；
+  1.9.27 更新说明.txt 7,779 B，SHA-256 4C7A10C59DA2B1754D4420FCA55DFEC55014C0E65CBC2D897C7331A05B3A87F3；
+  定位模拟器-1.9.27-APK压缩包.zip 6,217,111 B，SHA-256 5EC7B5C0026A37BAE27672FD1C7C076A21DE19B7B5A3E8AF264B7E77F3B52786（内含 APK + 更新说明）。
+- 上一版 1.9.26 回滚包仍在合集目录：定位模拟器-1.9.26.apk 6,379,064 B，SHA-256 9CAFFDDB1A7E02F4CE92F5B2A8B09E387EDB43AECFC04CB9F76A573A6346ABF6；1.9.20–1.9.27 的 APK / ZIP / 更新说明均保留，可回滚。
+- 证据截图：D:\REA\work\o1927_before.png、o1927_before_route.png、o1927_launch.png、o1927_route.png、o1927_plan.png、o1927_run_a.png、o1927_run_b.png、o1927_zoom7.png、o1927_zoom7b.png、o1927_clean_full.png、o1927_clean_zoom.png、o1927_long_run.png、o1927_long_run3.png、o1927_manual3_run.png、o1927_manual3_run2.png、o1927_manual3_zoom.png、o_afterdel.png。

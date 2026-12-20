@@ -52,10 +52,43 @@ public final class AmapRouteProvider implements RouteProvider {
         int p = Math.max(0, Math.min(2, profile));
         try {
             List<double[]> all = new ArrayList<>();
-            if (p == 0 && n - 2 <= MAX_WAYPOINTS) {
-                appendDedup(all, fetchDriving(lats, lngs, 0, n - 1, true));
+            if (p == 0) {
+                // 驾车接口最多 16 个途经点（不含起终点）：每段最多 17 条腿 / 18 个点，超过就分批请求后拼接。
+                // 1.9.27：导入长轨迹抽稀后的关键点可能 >18 个，靠这里分批走真实路网，不再逐点直线连。
+                int chunkLegs = MAX_WAYPOINTS + 1;
+                for (int from = 0; from < n - 1; from += chunkLegs) {
+                    int to = Math.min(n - 1, from + chunkLegs);
+                    // 1.9.27：长轨迹分批后会连续发多个请求（去程 3 批 + 回程 3 批），
+                    // 高德 Web 服务有 QPS 限制，单批失败时退避重试一次，降低回程被限流后掉到 OSRM 的概率。
+                    List<double[]> chunk = null;
+                    Exception lastErr = null;
+                    for (int attempt = 0; attempt < 2; attempt++) {
+                        if (attempt > 0) {
+                            try { Thread.sleep(700); } catch (InterruptedException ie) {
+                                Thread.currentThread().interrupt();
+                                break;
+                            }
+                        }
+                        try {
+                            chunk = fetchDriving(lats, lngs, from, to, true);
+                            break;
+                        } catch (Exception e) {
+                            lastErr = e;
+                        }
+                    }
+                    if (chunk == null) {
+                        throw lastErr == null ? new Exception("高德分批请求失败") : lastErr;
+                    }
+                    appendDedup(all, chunk);
+                    if (to < n - 1) {
+                        try { Thread.sleep(300); } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                }
             } else {
-                // 步行/骑行不支持途经点，或途经点超过上限：逐段规划后拼接
+                // 步行/骑行不支持途经点：逐段规划后拼接（长轨迹已在 planRoadRoute 里抽稀到少量关键点）
                 for (int i = 0; i + 1 < n; i++) {
                     appendDedup(all, fetchLeg(p, lats, lngs, i, i + 1));
                 }

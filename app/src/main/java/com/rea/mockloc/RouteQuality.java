@@ -19,6 +19,9 @@ final class RouteQuality {
 
     /** 途经点离返回折线超过这个距离，就认为它被吸附到了远处的道路，不再假装是「沿道路」 */
     static final double MAX_SNAP_METERS = 200.0;
+    /** 1.9.27：导入/多点长轨迹的原始点可能本来就离主路较远（轨迹抽稀、山路/乡道），放宽吸附质检上限，
+     *  仍保留 >60m 提示；否则像 19 点跨城轨迹会因个别点偏 500m 被整条退回直线。 */
+    static final double LONG_TRACK_MAX_SNAP_METERS = 2000.0;
     /** 折线总长低于途经点直线总长的 95% 判为异常（正常沿道路只会更长，不会更短） */
     static final double MIN_LENGTH_RATIO = 0.95;
     /** 吸附偏移超过这个值但仍在允许范围内时，在状态里附带一句说明 */
@@ -37,6 +40,10 @@ final class RouteQuality {
     }
 
     static Check check(double[] inLat, double[] inLng, double[] outLat, double[] outLng) {
+        return check(inLat, inLng, outLat, outLng, MAX_SNAP_METERS);
+    }
+
+    static Check check(double[] inLat, double[] inLng, double[] outLat, double[] outLng, double maxSnapLimit) {
         Check c = new Check();
         int n = Math.min(inLat == null ? 0 : inLat.length, inLng == null ? 0 : inLng.length);
         int m = Math.min(outLat == null ? 0 : outLat.length, outLng == null ? 0 : outLng.length);
@@ -70,10 +77,10 @@ final class RouteQuality {
             }
         }
         // 2) 先看吸附；再看折线长度是否比直线还短
-        if (c.maxSnap > MAX_SNAP_METERS) {
+        if (c.maxSnap > maxSnapLimit) {
             c.ok = false;
             c.reason = String.format(Locale.US, "第 %d 个点偏离可通行道路约 %.0f m（上限 %.0f m）",
-                    c.worstIndex + 1, c.maxSnap, MAX_SNAP_METERS);
+                    c.worstIndex + 1, c.maxSnap, maxSnapLimit);
             return c;
         }
         if (straight > 1.0 && route < straight * MIN_LENGTH_RATIO) {
