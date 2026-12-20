@@ -160,6 +160,26 @@
                 android:textSize="14sp"
                 android:textStyle="bold" />
         </LinearLayout>
+
+        <!-- 2.4 离线覆盖提示（1.9.22）：当前视野预载了多少离线瓦片；未下全时点一下直接下载当前视野 -->
+        <TextView
+            android:id="@+id/tvOfflineCoverage"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/ui_bg_capsule"
+            android:clickable="true"
+            android:elevation="2dp"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:singleLine="true"
+            android:text="离线覆盖 · 检测中…"
+            android:textColor="#475569"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <!-- ============ 3. 右侧竖排圆钮：收藏夹 / 图层 / 回到实际位置 ============ -->
@@ -1381,7 +1401,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="196dp"
+        android:layout_marginTop="236dp"
         android:background="@drawable/ui_bg_toast"
         android:gravity="center"
         android:maxWidth="320dp"

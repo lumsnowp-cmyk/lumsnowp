@@ -100,6 +100,16 @@ public class MainActivity extends Activity {
     private static volatile Thread packThread;
     /** 1.9.14：下一次 onBounds 回调用"刷新"模式（覆盖旧图，含内置瓦片） */
     private boolean forcePack = false;
+    // ---- 1.9.22：当前视野离线覆盖提示（只读统计，后台线程算；过期结果按 covSeq 丢弃） ----
+    private TextView tvOfflineCoverage;
+    private java.util.concurrent.ExecutorService covExec;
+    private int covSeq = 0;
+    private final Runnable covTask = new Runnable() {
+        @Override
+        public void run() {
+            computeOfflineCoverage();
+        }
+    };
 
     /** 1.9.3 在线更新入口与弹窗 */
     private TextView tvUpdate;
@@ -819,6 +829,8 @@ public class MainActivity extends Activity {
                 checkUpdate(false);
             }
         }
+        // 1.9.22：回到前台刷新一次「当前视野离线覆盖」（期间可能在后台下过离线包）
+        scheduleOfflineCoverageCheck(500);
     }
 
     @Override
@@ -848,6 +860,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        covSeq++;
+        ui.removeCallbacks(covTask);
+        if (covExec != null) {
+            covExec.shutdownNow();
+            covExec = null;
+        }
         releaseBinder();
         if (webMap != null) {
             webMap.loadUrl("about:blank");
@@ -1440,7 +1458,16 @@ public class MainActivity extends Activity {
         }
         int mode = spRouteMode.getSelectedItemPosition();
         String modeName = ROUTE_MODE_NAMES[Math.max(0, Math.min(ROUTE_MODE_NAMES.length - 1, mode))];
-        if (cbSnapRoad.isChecked()) {
+        if (cbSnapRoad != null && cbSnapRoad.isChecked()) {
+            // 1.9.22：GPX/KML 长轨迹本身就是轨迹，不拿去逐点请求路网规划（上千个点会把请求撑爆）；
+            // 直接按原轨迹点模拟，界面上的连点方式也显示为「轨迹原样」。
+            if (routePoints.size() > 8) {
+                double[][] wgsT = routePointsWgs84();
+                setPreview(wgsT[0], wgsT[1], modeName + "·原轨迹");
+                applyRoute(wgsT[0], wgsT[1], modeName + "·长轨迹", false, 0);
+                showHint("长轨迹按原轨迹点依次模拟，不再重新沿道路规划");
+                return;
+            }
             planRoadRoute(mode, modeName);
             return;
         }
@@ -1487,6 +1514,18 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
+    /** 1.9.22：执行任意 JS。折线 JSON 可能很大（GPX 长轨迹 5000 点约 120KB），改用 evaluateJavascript 避免 URL 长度限制 */
+    private void evalJs(String js) {
+        if (js == null || webMap == null) {
+            return;
+        }
+        try {
+            webMap.evaluateJavascript(js, null);
+        } catch (Throwable t) {
+            webMap.loadUrl("javascript:" + js);
+        }
+    }
+
     /** 主界面地图画行驶路线（WGS84 → 当前图层显示坐标后交给 setPreviewPath） */
     private void showRouteOnMainMap() {
         if (!mapReady || webMap == null) {
@@ -1496,7 +1535,7 @@ public class MainActivity extends Activity {
         if (json == null) {
             return;
         }
-        webMap.loadUrl("javascript:setPreviewPath(" + json + ")");
+        evalJs("setPreviewPath(" + json + ")");
     }
 
     /** 1.9.21：路线运行中切回「定位」段，地图上留一条半透明虚线示意路线还在跑 */
@@ -1508,7 +1547,7 @@ public class MainActivity extends Activity {
         if (json == null) {
             return;
         }
-        webMap.loadUrl("javascript:setGhostPath(" + json + ")");
+        evalJs("setGhostPath(" + json + ")");
     }
 
     private void clearGhostOnMap() {
@@ -1552,12 +1591,8 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------- 1.9.20 主屏地图路线编辑
 
-    /** 途经点草稿：格式 gcj|lat,lng;lat,lng;...（最多 8 个点；GPX 导入的超长轨迹不存草稿） */
+    /** 途经点草稿：格式 gcj|lat,lng;lat,lng;...（1.9.22：长轨迹上限 5000 点，存文件不再限 8 个点） */
     private void saveRouteDraft() {
-        if (routePoints.size() > 8) {
-            Prefs.saveRouteDraft(this, "");
-            return;
-        }
         StringBuilder sb = new StringBuilder(routeGcj ? "gcj" : "wgs");
         for (int i = 0; i < routePoints.size(); i++) {
             double[] p = routePoints.get(i);
@@ -1576,7 +1611,7 @@ public class MainActivity extends Activity {
             String[] parts = s.split(";");
             routeGcj = !"wgs".equals(parts[0]);
             routePoints.clear();
-            for (int i = 1; i < parts.length && routePoints.size() < 8; i++) {
+            for (int i = 1; i < parts.length && routePoints.size() < 5000; i++) {
                 String[] xy = parts[i].split(",");
                 if (xy.length < 2) {
                     continue;
@@ -1633,7 +1668,7 @@ public class MainActivity extends Activity {
             showRouteOnMainMap();
             return;
         }
-        webMap.loadUrl("javascript:clearPreviewPath();setRoutePoints(" + routeDraftDisplayJson() + ",true)");
+        evalJs("clearPreviewPath();setRoutePoints(" + routeDraftDisplayJson() + ",true)");
     }
 
     /** 途经点是否与地图回传的一致（忽略自己下发的同步回传） */
@@ -1660,7 +1695,9 @@ public class MainActivity extends Activity {
             return;
         }
         if (routePoints.size() >= 8) {
-            setStatus("最多 8 个途经点 · 可先点「撤销」或「清空」");
+            setStatus(routePoints.size() > 8
+                    ? "已导入长轨迹（" + routePoints.size() + " 点）· 手动加点上限 8 个，可「清空」后自己点"
+                    : "最多 8 个途经点 · 可先点「撤销」或「清空」");
             return;
         }
         if (!mapReady || webMap == null) {
@@ -1951,6 +1988,8 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 final RouteProvider.RouteResult fwd = planLeg(mode, wgs[0], wgs[1], amapKey, server);
+                final double fwdSnap = fwd.ok()
+                        ? RouteQuality.check(wgs[0], wgs[1], fwd.lats, fwd.lngs).maxSnap : 0;
                 RouteProvider.RouteResult ret = null;
                 double[] outLat = null;
                 double[] outLng = null;
@@ -2002,7 +2041,9 @@ public class MainActivity extends Activity {
                             applyRoute(fLat, fLng, label, fClosed, fSplit);
                             detail = (hit ? "缓存命中的" : "已沿道路规划出的")
                                     + fLat.length + " 个折点路线"
-                                    + (fClosed ? "（去程、回程分别规划，不逆行）" : "");
+                                    + (fClosed ? "（去程、回程分别规划，不逆行）" : "")
+                                    + (fwdSnap > RouteQuality.NOTE_SNAP_METERS
+                                    ? String.format(java.util.Locale.US, "（途经点最大吸附偏移约 %.0f m）", fwdSnap) : "");
                             updateRouteCacheInfo();
                         } else {
                             setPreview(wgs[0], wgs[1], modeName + "·直线");
@@ -2018,28 +2059,48 @@ public class MainActivity extends Activity {
         }, "route-planner").start();
     }
 
-    /** 单段路线规划：高德优先（有 Key），失败回退 OSRM；两种都把结果写进本机路线缓存 */
+    /** 单段路线规划：高德优先（有 Key），失败回退 OSRM；两种都把结果写进本机路线缓存。
+     *  1.9.22：拿到折线后统一做 RouteQuality 质检（吸附过远 / 比直线还短 → 判失败），再回退下一家或改直线。 */
     private RouteProvider.RouteResult planLeg(int mode, double[] lats, double[] lngs,
                                               String amapKey, String server) {
         RouteProvider.RouteResult r = null;
         if (amapKey != null && !amapKey.isEmpty()) {
             AmapRouteProvider amap = new AmapRouteProvider(amapKey);
             CachedRouteProvider cp = new CachedRouteProvider(routeCacheDir(), amap, "amap");
-            r = cp.plan(mode, lats, lngs);
+            r = screenRoad(cp.plan(mode, lats, lngs), lats, lngs);
         }
         if (r == null || !r.ok()) {
             OsrmRouteProvider osrm = new OsrmRouteProvider(server);
             CachedRouteProvider cp = new CachedRouteProvider(routeCacheDir(), osrm, osrm.getBase());
-            RouteProvider.RouteResult r2 = cp.plan(mode, lats, lngs);
+            RouteProvider.RouteResult r2 = screenRoad(cp.plan(mode, lats, lngs), lats, lngs);
             if (r2 != null && r2.ok()) {
                 return r2;
             }
-            if (r != null && !r.ok()) {
-                return r; // 保留高德的失败原因
+            // 两家都失败：把原因都带上（例如高德网络失败、OSRM 判为吸附异常），方便一眼看出为什么退回直线
+            if (r != null && !r.ok() && r.error != null) {
+                String e2 = (r2 == null || r2.error == null) ? "" : "；备选 " + r2.error;
+                return new RouteProvider.RouteResult(null, null, r.source, r.error + e2);
             }
             return r2;
         }
         return r;
+    }
+
+    /** 1.9.22：沿道路质检。不合格时改成失败结果并保留原因，交给上层继续回退或按直线连点。 */
+    private RouteProvider.RouteResult screenRoad(RouteProvider.RouteResult r,
+                                                 double[] lats, double[] lngs) {
+        if (r == null || !r.ok()) {
+            return r;
+        }
+        RouteQuality.Check ck = RouteQuality.check(lats, lngs, r.lats, r.lngs);
+        android.util.Log.d("RouteQuality", String.format(java.util.Locale.US,
+                "source=%s route=%.0fm straight=%.0fm maxSnap=%.0fm(第%d点) ok=%s %s",
+                r.source, ck.routeLen, ck.straightLen, ck.maxSnap, ck.worstIndex + 1,
+                String.valueOf(ck.ok), ck.reason == null ? "" : ck.reason));
+        if (ck.ok) {
+            return r;
+        }
+        return new RouteProvider.RouteResult(null, null, r.source, "路网吸附异常：" + ck.reason);
     }
 
     /** 折线长度（米），用于闭环模式下确定去程/回程的分界点 */
@@ -2536,7 +2597,7 @@ public class MainActivity extends Activity {
             }
             routeGcj = false; // GPX/KML 按 WGS84 处理
             invalidatePreview();
-            saveRouteDraft(); // 超过 8 个点的轨迹自动不存草稿
+            saveRouteDraft(); // 1.9.22：GPX/KML 长轨迹也存草稿（写文件，最多 5000 点）
             updateRouteInfo();
             closeSheet();
             setSegment(SEG_ROUTE);
@@ -2701,6 +2762,7 @@ public class MainActivity extends Activity {
         refreshLocCard();
         reverseGeocode(false);
         syncMainMapRouteView(); // 1.9.20：图层坐标系可能变化，重画路线草稿或行驶路线
+        scheduleOfflineCoverageCheck(700); // 1.9.22：换图层后瓦片源变了，重算离线覆盖
     }
 
     /** 智能图层跨境（JS onRegion）：坐标系变化时保持注入点不动，整体换算 */
@@ -2723,6 +2785,7 @@ public class MainActivity extends Activity {
         refreshLocCard();
         reverseGeocode(false);
         syncMainMapRouteView(); // 1.9.20：坐标系变化，重画路线草稿或行驶路线
+        scheduleOfflineCoverageCheck(700); // 1.9.22：国内/海外瓦片源切换后重算离线覆盖
     }
 
     /** 按缩放级别与纬度更新左下角比例尺（约 100 屏幕像素对应的距离） */
@@ -2846,6 +2909,7 @@ public class MainActivity extends Activity {
         lvLogBox = (LinearLayout) findViewById(R.id.lvLogBox);
         tvAbout = (TextView) findViewById(R.id.tvAbout);
         tvToast = (TextView) findViewById(R.id.tvToast);
+        tvOfflineCoverage = (TextView) findViewById(R.id.tvOfflineCoverage);
         sheetHost = findViewById(R.id.sheetHost);
         scrim = findViewById(R.id.scrim);
         sheetManual = findViewById(R.id.sheetManual);
@@ -3660,6 +3724,14 @@ public class MainActivity extends Activity {
                 }
             });
             nodes.addView(c);
+        } else if (n > 8) {
+            // 1.9.22：GPX/KML 长轨迹不逐个列前 6 个点（它们几乎重合），只给起、终和总点数
+            double[] p0 = routePoints.get(0), p1 = routePoints.get(n - 1);
+            nodes.addView(makeChip("起 " + String.format(java.util.Locale.US, "%.3f,%.3f", p0[0], p0[1]),
+                    R.drawable.ui_bg_chip_blue, 0xFF1D4ED8));
+            nodes.addView(makeChip("终 " + String.format(java.util.Locale.US, "%.3f,%.3f", p1[0], p1[1]),
+                    R.drawable.ui_bg_chip_green, 0xFF059669));
+            // 总点数已经写在顶部胶囊「已选路线 · N 个点」里，这里不再多放一个 chip（3 个会被裁掉）
         } else {
             int show = Math.min(n, 6);
             for (int i = 0; i < show; i++) {
@@ -3685,12 +3757,14 @@ public class MainActivity extends Activity {
         }
         chipRouteMode.setText(ROUTE_MODE_NAMES[Math.max(0, Math.min(2, mode))] + " · " + speed + " km/h");
 
-        boolean snap = cbSnapRoad != null && cbSnapRoad.isChecked();
-        chipRouteSnap.setText(snap ? "✓ 沿道路" : "直线连点");
+        boolean longTrack = n > 8;
+        boolean snap = cbSnapRoad != null && cbSnapRoad.isChecked() && !longTrack;
+        chipRouteSnap.setText(longTrack ? "轨迹原样" : (snap ? "✓ 沿道路" : "直线连点"));
         chipRouteSnap.setBackgroundResource(snap ? R.drawable.ui_bg_chip_blue : R.drawable.ui_bg_chip_slate);
         chipRouteSnap.setTextColor(snap ? 0xFF1D4ED8 : 0xFF475569);
         if (tvRouteSub != null) {
-            tvRouteSub.setText(snap ? "去程/回程分别沿道路规划 · 不逆行" : "直线连点 · 不规划道路");
+            tvRouteSub.setText(longTrack ? "长轨迹原样模拟 · 不重新规划道路"
+                    : (snap ? "去程/回程分别沿道路规划 · 不逆行" : "直线连点 · 不规划道路"));
         }
 
         int loop = spRouteLoop == null ? 0 : spRouteLoop.getSelectedItemPosition();
@@ -4505,7 +4579,132 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        // 1.9.22：地图上的「离线覆盖 N% · 点此下载当前视野」胶囊，点击等同设置里的下载离线包
+        if (tvOfflineCoverage != null) {
+            tvOfflineCoverage.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (!mapReady) {
+                        setStatus("地图还没准备好");
+                        return;
+                    }
+                    if (packThread != null && packThread.isAlive()) {
+                        setStatus("离线包正在下载中…");
+                        return;
+                    }
+                    setStatus("正在获取当前视野…");
+                    webMap.loadUrl("javascript:reportBounds()");
+                }
+            });
+        }
         updateOfflineInfo();
+    }
+
+    // ------------------------------------------------------------ 1.9.22 当前视野离线覆盖（借鉴 OsmAnd / Locus 的离线覆盖指示）
+
+    /** 防抖后重算当前视野的离线覆盖；delayMs<=0 立即算 */
+    private void scheduleOfflineCoverageCheck(long delayMs) {
+        if (tvOfflineCoverage == null) {
+            return;
+        }
+        ui.removeCallbacks(covTask);
+        if (delayMs <= 0) {
+            ui.post(covTask);
+        } else {
+            ui.postDelayed(covTask, delayMs);
+        }
+    }
+
+    /** UI 线程：取一份视野/图层的快照，交给单线程后台算（几千次瓦片 key 判断不卡界面） */
+    private void computeOfflineCoverage() {
+        if (tvOfflineCoverage == null || !mapReady) {
+            return;
+        }
+        if (packThread != null && packThread.isAlive()) {
+            tvOfflineCoverage.setText("离线包下载中…");
+            tvOfflineCoverage.setTextColor(0xFF1D4ED8);
+            return;
+        }
+        final double bw = bW, bs = bS, be = bE, bn = bN;
+        if (Math.abs(be - bw) <= 0.0005 || Math.abs(bn - bs) <= 0.0005) {
+            return; // 地图还没回报视野
+        }
+        int layer = Prefs.getInt(this, Prefs.KEY_MAP_LAYER, 0);
+        if (layer < 0 || layer >= MapLayers.LAYERS.length) {
+            layer = 0;
+        }
+        MapLayers.Sub sub = MapLayers.LAYERS[layer].subAt(cLat, cLng);
+        if (sub == null) {
+            return;
+        }
+        final MapLayers.Sub fsub = sub;
+        final int zMin = 10;
+        final int zMax = Math.min(15, sub.max);
+        final int seq = ++covSeq;
+        final android.content.Context app = getApplicationContext();
+        if (covExec == null) {
+            covExec = java.util.concurrent.Executors.newSingleThreadExecutor();
+        }
+        try {
+            covExec.submit(new Runnable() {
+                @Override
+                public void run() {
+                    java.util.Set<String> keys = TileCache.localKeySnapshot(app);
+                    int total = 0, cached = 0, subIdx = 0;
+                    boolean tooBig = false;
+                    outer:
+                    for (int z = zMin; z <= zMax; z++) {
+                        int[] rg = tileRangeFor(z, bw, bs, be, bn);
+                        for (int x = rg[0]; x <= rg[2]; x++) {
+                            for (int y = rg[1]; y <= rg[3]; y++) {
+                                String url = TileCache.fill(fsub.url, z, x, y, fsub.sub, subIdx++);
+                                boolean baseOk = TileCache.isCachedFast(keys, url);
+                                boolean labelOk = fsub.labelUrl == null
+                                        || TileCache.isCachedFast(keys,
+                                        TileCache.fill(fsub.labelUrl, z, x, y, fsub.labelSub, subIdx++));
+                                total++;
+                                if (baseOk && labelOk) {
+                                    cached++;
+                                }
+                                if (total > 20000) {
+                                    tooBig = true;
+                                    break outer;
+                                }
+                            }
+                        }
+                    }
+                    final boolean fBig = tooBig;
+                    final int fTotal = total, fCached = cached;
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (seq != covSeq || isFinishing() || tvOfflineCoverage == null) {
+                                return;
+                            }
+                            if (packThread != null && packThread.isAlive()) {
+                                return; // 下载线程正在跑，等它结束再刷新
+                            }
+                            if (fBig) {
+                                tvOfflineCoverage.setText("离线覆盖 · 视野过大，放大后查看");
+                                tvOfflineCoverage.setTextColor(0xFF475569);
+                            } else if (fTotal <= 0) {
+                                tvOfflineCoverage.setText("离线覆盖 · 暂无数据");
+                                tvOfflineCoverage.setTextColor(0xFF475569);
+                            } else if (fCached >= fTotal) {
+                                tvOfflineCoverage.setText("离线 ✓ 当前视野已预载（10–15 级）");
+                                tvOfflineCoverage.setTextColor(0xFF059669);
+                            } else {
+                                int pct = (int) Math.round(fCached * 100.0 / fTotal);
+                                tvOfflineCoverage.setText("离线覆盖 " + pct + "% · 点此下载当前视野");
+                                tvOfflineCoverage.setTextColor(0xFF1D4ED8);
+                            }
+                        }
+                    });
+                }
+            });
+        } catch (Throwable ignore) {
+            // 线程池已关闭（页面销毁中），忽略
+        }
     }
 
     private void updateOfflineInfo() {
@@ -4583,17 +4782,22 @@ public class MainActivity extends Activity {
         return new int[]{total, missing};
     }
 
-    /** 显示坐标 → 瓦片号范围，四周各多包半张视野 + 1 张（复刻 MapActivity） */
+    /** 显示坐标 → 瓦片号范围（当前视野），四周各多包半张视野 + 1 张 */
     private int[] tileRange(int z) {
+        return tileRangeFor(z, bW, bS, bE, bN);
+    }
+
+    /** 1.9.22：带视野参数的版本，后台线程算离线覆盖时用快照值，不读会变的字段 */
+    private int[] tileRangeFor(int z, double bw, double bs, double be, double bn) {
         double n = Math.pow(2, z);
-        int padX = (int) Math.ceil(((bE - bW) / 360.0 * n) / 2.0) + 1;
-        int padY = (int) Math.ceil((latToY(bS, n) - latToY(bN, n)) / 2.0) + 1;
-        int x0 = (int) Math.floor((bW + 180.0) / 360.0 * n) - padX;
-        int x1 = (int) Math.floor((bE + 180.0) / 360.0 * n) + padX;
+        int padX = (int) Math.ceil(((be - bw) / 360.0 * n) / 2.0) + 1;
+        int padY = (int) Math.ceil((latToY(bs, n) - latToY(bn, n)) / 2.0) + 1;
+        int x0 = (int) Math.floor((bw + 180.0) / 360.0 * n) - padX;
+        int x1 = (int) Math.floor((be + 180.0) / 360.0 * n) + padX;
         x0 = Math.max(0, Math.min((int) n - 1, x0));
         x1 = Math.max(0, Math.min((int) n - 1, x1));
-        int y0 = (int) Math.floor(latToY(bN, n)) - padY;
-        int y1 = (int) Math.floor(latToY(bS, n)) + padY;
+        int y0 = (int) Math.floor(latToY(bn, n)) - padY;
+        int y1 = (int) Math.floor(latToY(bs, n)) + padY;
         y0 = Math.max(0, Math.min((int) n - 1, y0));
         y1 = Math.max(0, Math.min((int) n - 1, y1));
         return new int[]{x0, y0, x1, y1};
@@ -4689,6 +4893,7 @@ public class MainActivity extends Activity {
                         setStatus(msg);
                         Toast.makeText(MainActivity.this, msg, doneF == 0 ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
                         updateOfflineInfo();
+                        scheduleOfflineCoverageCheck(300);
                     }
                 });
             }
@@ -4696,6 +4901,10 @@ public class MainActivity extends Activity {
         packThread = new Thread(r, "main-offline-pack");
         packThread.start();
         setStatus(label + "：" + expected + " 张待下载，准备中…");
+        if (tvOfflineCoverage != null) {
+            tvOfflineCoverage.setText("离线包下载中…");
+            tvOfflineCoverage.setTextColor(0xFF1D4ED8);
+        }
     }
 
     /** JS -> Native：主屏地图回调（坐标为当前图层坐标系：高德=GCJ-02，全球=WGS84） */
@@ -4765,7 +4974,9 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    setStatus("最多 8 个途经点 · 可先点「撤销」或「清空」");
+                    setStatus(routePoints.size() > 8
+                            ? "已导入长轨迹（" + routePoints.size() + " 点）· 手动加点上限 8 个，可「清空」后自己点"
+                            : "最多 8 个途经点 · 可先点「撤销」或「清空」");
                 }
             });
         }
@@ -4811,6 +5022,33 @@ public class MainActivity extends Activity {
                         cLat = Double.parseDouble(clat);
                         cLng = Double.parseDouble(clng);
                         startOfflineFromBounds();
+                    } catch (Throwable ignore) {
+                        // 忽略非法值
+                    }
+                }
+            });
+        }
+
+        /** 1.9.22：地图拖动/缩放后回传当前视野（只更新范围并防抖刷新离线覆盖提示，不触发下载） */
+        @JavascriptInterface
+        public void onViewMoved(final String w, final String s, final String e, final String n,
+                                final String clat, final String clng) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        double fw = Double.parseDouble(w), fs = Double.parseDouble(s);
+                        double fe = Double.parseDouble(e), fn = Double.parseDouble(n);
+                        if (fe - fw <= 0 || fn - fs <= 0 || fe - fw > 360 || fn - fs > 180) {
+                            return;
+                        }
+                        bW = fw;
+                        bS = fs;
+                        bE = fe;
+                        bN = fn;
+                        cLat = Double.parseDouble(clat);
+                        cLng = Double.parseDouble(clng);
+                        scheduleOfflineCoverageCheck(350);
                     } catch (Throwable ignore) {
                         // 忽略非法值
                     }

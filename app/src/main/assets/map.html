@@ -161,16 +161,21 @@
         return;
       }
       if (LAYERS[layerIndex] && LAYERS[layerIndex].auto) applyRegion(false);
+      // 1.9.22：视野变了，稍后把新范围报给 Java 重新算「当前视野离线覆盖」
+      scheduleViewReport();
     });
     // 缩放变化：通知 Java 更新左下角比例尺
     map.on('zoomend', function () {
       syncOverlap();
       if (window.Android && Android.onZoom && map)
         Android.onZoom(map.getZoom().toFixed(1), map.getCenter().lat.toFixed(6));
+      scheduleViewReport();
     });
     if (mode === 'route') { notifyRoute(); } else if (mode === 'pick' || mode === 'home') { setMarker(L.latLng(lat, lng)); }
     if (window.Android && Android.onZoom && map)
       Android.onZoom(map.getZoom().toFixed(1), map.getCenter().lat.toFixed(6));
+    // 1.9.22：首次加载后主动报一次视野（此时 setView 已经完成）
+    setTimeout(function () { reportViewBounds(); }, 650);
   }
 
   // ---------------------------------------------------------------- 单点选址
@@ -262,6 +267,20 @@
     if (line) { map.removeLayer(line); line = null; }
     if (pts.length) {
       line = L.polyline(pts.map(function (p) { return [p.lat, p.lng]; }), { color: '#2563EB', weight: 5, opacity: 0.9 }).addTo(map);
+      // 1.9.22：GPX/KML 导入的长轨迹（>8 点）只画折线 + 起/终两个不可拖动标记。
+      // 原来每个点都建一个可拖动编号圆点，几千个 DOM marker 会把 WebView 卡死，也没法逐个拖。
+      if (pts.length > 8) {
+        var p0 = pts[0], p1 = pts[pts.length - 1];
+        routeMarkers.push(L.marker([p0.lat, p0.lng], {
+          icon: L.divIcon({ className: 'num-icon', html: '<div class="num">起</div>', iconSize: [28, 28], iconAnchor: [14, 14] }),
+          interactive: false
+        }).addTo(map));
+        routeMarkers.push(L.marker([p1.lat, p1.lng], {
+          icon: L.divIcon({ className: 'num-icon', html: '<div class="num end">终</div>', iconSize: [28, 28], iconAnchor: [14, 14] }),
+          interactive: false
+        }).addTo(map));
+        return;
+      }
       for (var j = 0; j < pts.length; j++) {
         var last = (j === pts.length - 1 && pts.length > 1);
         var mk = L.marker([pts[j].lat, pts[j].lng], {
@@ -471,6 +490,19 @@
     // 与 onPick 一致：Java 桥的形参是 String，这里先转成定长字符串
     Android.onBounds(b.getWest().toFixed(6), b.getSouth().toFixed(6), b.getEast().toFixed(6), b.getNorth().toFixed(6),
         c.lat.toFixed(6), c.lng.toFixed(6));
+  }
+
+  /** 1.9.22：视野/缩放变化后回传新范围（Java 用来刷新「当前视野离线覆盖」提示，防抖 500ms） */
+  var viewReportTimer = null;
+  function scheduleViewReport() {
+    if (viewReportTimer) clearTimeout(viewReportTimer);
+    viewReportTimer = setTimeout(reportViewBounds, 500);
+  }
+  function reportViewBounds() {
+    if (!map || !window.Android || !Android.onViewMoved) return;
+    var b = map.getBounds(), c = map.getCenter();
+    Android.onViewMoved(b.getWest().toFixed(6), b.getSouth().toFixed(6), b.getEast().toFixed(6), b.getNorth().toFixed(6),
+        c.lat.toFixed(6), normLng(c.lng).toFixed(6));
   }
 
   /** Java 换算好 CRS 后整体重设途经点，arr = [[lat,lng],...]；silent=true 时不回传 Java（避免自己触发自己） */

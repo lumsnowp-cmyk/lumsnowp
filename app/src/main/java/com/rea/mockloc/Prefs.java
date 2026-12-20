@@ -150,17 +150,75 @@ public final class Prefs {
         }
     }
 
-    // ------------------------------------------------------------ 路线草稿（1.9.20）
-    // 格式：gcj|lat,lng;lat,lng;...（内存不足被系统回收后重进 App 不丢已点的途经点）
+    // ------------------------------------------------------------ 路线草稿（1.9.20，1.9.22 改存文件）
+    // 格式：gcj|lat,lng;lat,lng;...
+    // 1.9.22：GPX/KML 导入的长轨迹（最多 5000 点）也要能存草稿，SharedPreferences 不适合放几百 KB
+    // 的字符串，改为写 filesDir/route_draft.txt（先写 .tmp 再改名，避免写一半被杀导致草稿损坏）；
+    // 读取时若文件不存在，再兼容读一次 1.9.20/1.9.21 留在 SharedPreferences 里的旧草稿。
     private static final String KEY_ROUTE_DRAFT = "route_draft_v1920";
+    private static final String DRAFT_FILE = "route_draft.txt";
 
     public static String loadRouteDraft(Context c) {
+        try {
+            java.io.File f = new java.io.File(c.getFilesDir(), DRAFT_FILE);
+            if (f.isFile() && f.length() > 0) {
+                java.io.FileInputStream in = new java.io.FileInputStream(f);
+                try {
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        bos.write(buf, 0, n);
+                    }
+                    return new String(bos.toByteArray(), "UTF-8");
+                } finally {
+                    in.close();
+                }
+            }
+        } catch (Throwable ignore) {
+            // 文件读失败退回旧 SharedPreferences 草稿
+        }
         String raw = sp(c).getString(KEY_ROUTE_DRAFT, "");
         return raw == null ? "" : raw;
     }
 
     public static void saveRouteDraft(Context c, String v) {
-        sp(c).edit().putString(KEY_ROUTE_DRAFT, v == null ? "" : v).apply();
+        java.io.File dir = c.getFilesDir();
+        java.io.File f = new java.io.File(dir, DRAFT_FILE);
+        java.io.File tmp = new java.io.File(dir, DRAFT_FILE + ".tmp");
+        try {
+            if (v == null || v.isEmpty()) {
+                if (f.exists()) {
+                    f.delete();
+                }
+                if (tmp.exists()) {
+                    tmp.delete();
+                }
+            } else {
+                byte[] b = v.getBytes("UTF-8");
+                java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp);
+                try {
+                    fos.write(b);
+                    fos.flush();
+                    try {
+                        fos.getFD().sync();
+                    } catch (Throwable ignore) {
+                        // 部分机型不支持 sync，忽略
+                    }
+                } finally {
+                    fos.close();
+                }
+                if (!tmp.renameTo(f)) {
+                    f.delete();
+                    tmp.renameTo(f);
+                }
+            }
+            // 旧版草稿键已经迁到文件，清掉避免以后读回过期数据
+            sp(c).edit().remove(KEY_ROUTE_DRAFT).apply();
+        } catch (Throwable ignore) {
+            // 写文件失败时兜底仍写 SharedPreferences，至少不让 8 点以内的草稿丢
+            sp(c).edit().putString(KEY_ROUTE_DRAFT, v == null ? "" : v).apply();
+        }
     }
 
     // ------------------------------------------------------------ 最近搜索（1.9.19）

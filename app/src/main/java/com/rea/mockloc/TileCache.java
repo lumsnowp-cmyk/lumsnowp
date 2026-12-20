@@ -391,6 +391,46 @@ public final class TileCache {
         return t != null && (fileFor(c, t.key) != null || assetHas(c, t.key));
     }
 
+    /**
+     * 1.9.22：把本机缓存目录 + APK 内置瓦片清单做成一份只读 key 快照，给「当前视野离线覆盖」统计用。
+     * 不调用 fileFor（它会刷新 mtime 干扰 LRU 淘汰），整份快照只 listFiles 一次，几千张瓦片判断也很快。
+     */
+    static java.util.Set<String> localKeySnapshot(Context c) {
+        java.util.Set<String> set = new java.util.HashSet<String>();
+        File[] fs = dir(c).listFiles();
+        if (fs != null) {
+            for (File f : fs) {
+                String n = f.getName();
+                if (n.endsWith(".tmp")) {
+                    continue;
+                }
+                int dot = n.lastIndexOf('.');
+                if (dot > 0) {
+                    set.add(n.substring(0, dot));
+                }
+            }
+        }
+        ensureAssetIndex(c);
+        java.util.Set<String> ak = ASSET_KEYS;
+        if (ak != null) {
+            synchronized (TileCache.class) {
+                for (String n : ak) {
+                    int dot = n.lastIndexOf('.');
+                    if (dot > 0) {
+                        set.add(n.substring(0, dot));
+                    }
+                }
+            }
+        }
+        return set;
+    }
+
+    /** 配合 localKeySnapshot：URL 对应的瓦片是否已在快照里（纯内存判断，不碰磁盘/网络） */
+    static boolean isCachedFast(java.util.Set<String> keys, String url) {
+        Tile t = parse(url);
+        return t != null && keys.contains(t.key);
+    }
+
     /** 离线包用：拉取（或复用缓存）一张瓦片，返回是否成功 */
     static boolean fetchToCache(Context c, String url, String fallback) {
         Tile t = parse(url);
